@@ -1,0 +1,217 @@
+import { targetPosition, needsSeek, bestOffset } from './sync.js';
+
+const $ = id => document.getElementById(id);
+const roomId = location.pathname.match(/^\/r\/(\w+)$/)?.[1]?.toUpperCase();
+const PERMANENT_ERRORS = new Set([2, 100, 101, 150]); // bad id, removed, embedding not allowed
+
+let ws, state = null, me = null, name = '', retry = 0, gone = false;
+let samples = [], offset = 0;
+
+function show(id) {
+  for (const s of ['home', 'lobby', 'gone', 'room']) $(s).hidden = s !== id;
+}
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+
+// ---------- Connection ----------
+
+const send = m => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
+const ping = () => send({ type: 'ping', t: Date.now() });
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?room=${roomId}`);
+  ws.onopen = () => {
+    retry = 0; samples = [];
+    $('connection').textContent = '';
+    send({ type: 'join', name });
+    for (let i = 0; i < 4; i++) setTimeout(ping, i * 250);
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'state') { state = m; lastSeek = 0; render(); tick(); }
+    else if (m.type === 'welcome') me = m.you;
+    else if (m.type === 'notice') notice(m.text);
+    else if (m.type === 'pong') {
+      samples = [...samples, { sent: m.t, received: Date.now(), server: m.now }].slice(-8);
+      offset = bestOffset(samples);
+    } else if (m.type === 'no-room' || m.type === 'full') {
+      gone = true;
+      if (m.type === 'full') {
+        $('gone-title').textContent = 'This room is full';
+        $('gone-text').textContent = 'Try again when someone leaves, or start your own room.';
+      }
+      player?.destroy(); player = null; ready = false;
+      show('gone');
+    }
+  };
+  ws.onclose = () => {
+    if (gone) return;
+    $('connection').textContent = 'Reconnecting…';
+    setTimeout(connect, Math.min(8000, 500 * 2 ** retry++));
+  };
+}
+setInterval(ping, 10_000);
+
+// ---------- Player ----------
+
+let player = null, ready = false, loadedId = null, loadedAt = 0, lastSeek = 0, stalledSince = 0, dragging = false;
+
+const apiReady = new Promise(resolve => { window.onYouTubeIframeAPIReady = resolve; });
+function loadApi() {
+  const s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = () => notice("YouTube didn't load. Check your connection or ad blocker, then refresh.");
+  document.head.append(s);
+}
+
+async function createPlayer(videoId) {
+  player = {}; // claimed, so this runs only once
+  await apiReady;
+  if (gone) return;
+  player = new YT.Player('player', {
+    width: '100%', height: '100%', videoId,
+    playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, origin: location.origin },
+    events: {
+      onReady: () => { ready = true; player.setVolume(+$('volume').value); tick(); },
+      onStateChange: e => { if (e.data === YT.PlayerState.ENDED) tick(); },
+      onError: e => {
+        if (PERMANENT_ERRORS.has(e.data)) send({ type: 'unplayable', id: loadedId });
+        else notice(`YouTube couldn't play this here (error ${e.data}). Try refreshing.`);
+      },
+    },
+  });
+}
+
+// Bring this browser's player in line with the room. Runs every second and on every change.
+function tick() {
+  if (!state) return;
+  const song = state.current;
+  if (!song) {
+    if (ready && loadedId !== null) player.stopVideo();
+    loadedId = null; $('hint').hidden = true;
+    return;
+  }
+  if (!player) { createPlayer(song.videoId); return; }
+  if (!ready) return;
+
+  const now = Date.now();
+  const target = targetPosition(state, now, offset);
+  if (loadedId !== song.id) {
+    loadedId = song.id; loadedAt = lastSeek = now; stalledSince = 0;
+    const what = { videoId: song.videoId, startSeconds: target };
+    if (state.playing) player.loadVideoById(what); else player.cueVideoById(what);
+    return;
+  }
+
+  const S = YT.PlayerState, ps = player.getPlayerState();
+  const settled = now - loadedAt > 2000; // just after a load, the player still reports the old song
+  const length = settled ? player.getDuration() || 0 : 0;
+  const live = !!player.getVideoData?.()?.isLive;
+
+  if (state.playing && length && !live && (target > length + 1 || (ps === S.ENDED && target > length - 3))) {
+    send({ type: 'ended', id: song.id });
+    return;
+  }
+  if (state.playing) {
+    if (ps !== S.PLAYING && ps !== S.BUFFERING) player.playVideo();
+  } else if (ps === S.PLAYING || ps === S.BUFFERING) player.pauseVideo();
+
+  if (settled && !live && (ps === S.PLAYING || ps === S.PAUSED || ps === S.ENDED)
+      && now - lastSeek > 2500 && needsSeek(player.getCurrentTime(), target)) {
+    lastSeek = now;
+    player.seekTo(target, true);
+  }
+
+  const stalled = state.playing && ps !== S.PLAYING && ps !== S.BUFFERING;
+  stalledSince = stalled ? stalledSince || now : 0;
+  $('hint').hidden = !(stalled && now - stalledSince > 3000);
+  if (!dragging) drawTime(target, length);
+}
+setInterval(tick, 1000);
+
+// ---------- Page ----------
+
+function clock(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+function drawTime(position, length) {
+  $('seek').disabled = !length;
+  $('seek').max = Math.max(1, Math.floor(length));
+  $('seek').value = position;
+  $('seek').setAttribute('aria-valuetext', clock(position));
+  $('elapsed').textContent = clock(length ? Math.min(position, length) : position);
+  $('length').textContent = clock(length);
+}
+
+let noticeTimer;
+function notice(text) {
+  $('notice').textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 8000);
+}
+
+function render() {
+  const { current, playing, queue, members } = state;
+  $('idle').hidden = !!current;
+  $('title').textContent = current?.title ?? '';
+  $('toggle').textContent = playing ? 'Pause' : 'Play';
+  $('toggle').disabled = $('skip').disabled = !current;
+  if (!current) drawTime(0, 0);
+  document.title = current ? `${current.title} · Room ${roomId}` : `Room ${roomId}`;
+
+  $('count').textContent = members.length;
+  $('members').replaceChildren(...members.map(m => {
+    const li = document.createElement('li');
+    li.textContent = m.id === me ? `${m.name} (you)` : m.name;
+    return li;
+  }));
+  $('queue-empty').hidden = queue.length > 0;
+  $('queue').replaceChildren(...queue.map(s => {
+    const li = document.createElement('li'), t = document.createElement('span'), b = document.createElement('button');
+    t.textContent = s.title;
+    b.textContent = 'Remove';
+    b.setAttribute('aria-label', `Remove ${s.title}`);
+    b.onclick = () => send({ type: 'remove', id: s.id });
+    li.append(t, b);
+    return li;
+  }));
+}
+
+$('toggle').onclick = () => send({ type: state.playing ? 'pause' : 'play' });
+$('skip').onclick = () => { if (state.current) send({ type: 'skip', id: state.current.id }); };
+$('seek').oninput = () => { dragging = true; $('elapsed').textContent = clock(+$('seek').value); };
+$('seek').onchange = () => { dragging = false; send({ type: 'seek', position: +$('seek').value }); };
+$('volume').oninput = () => { store.set('volume', $('volume').value); if (ready) player.setVolume(+$('volume').value); };
+$('add-form').onsubmit = e => { e.preventDefault(); send({ type: 'add', url: $('url').value }); $('url').value = ''; };
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $('copy').textContent = 'Link copied';
+    setTimeout(() => { $('copy').textContent = 'Copy invite link'; }, 2000);
+  } catch { notice(`Copy this link: ${location.href}`); }
+};
+$('create').onclick = async () => {
+  $('create').disabled = true;
+  try {
+    const res = await fetch('/api/rooms', { method: 'POST' });
+    location.href = '/r/' + (await res.json()).id;
+  } catch { $('create').disabled = false; $('create').textContent = "Couldn't create a room. Try again"; }
+};
+$('code-form').onsubmit = e => { e.preventDefault(); location.href = '/r/' + encodeURIComponent($('code').value.trim().toUpperCase()); };
+$('join-form').onsubmit = e => {
+  e.preventDefault();
+  name = $('name').value;
+  store.set('name', name);
+  show('room');
+  connect();
+};
+
+for (const el of document.querySelectorAll('.room-code')) el.textContent = roomId ?? '';
+$('volume').value = store.get('volume') ?? 70;
+if (roomId) { $('name').value = store.get('name') ?? ''; show('lobby'); $('name').focus(); loadApi(); }
+else show('home');

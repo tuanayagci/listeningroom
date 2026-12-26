@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Room, parseVideoId } from '../room.js';
+
+const ID = 'dQw4w9WgXcQ';
+
+test('parseVideoId accepts the usual YouTube links', () => {
+  for (const s of [
+    `https://www.youtube.com/watch?v=${ID}&t=10s`, `https://youtu.be/${ID}?si=x`,
+    `https://music.youtube.com/watch?v=${ID}`, `https://m.youtube.com/watch?v=${ID}`,
+    `https://www.youtube.com/shorts/${ID}`, `youtube.com/watch?v=${ID}`, `  youtu.be/${ID} `,
+  ]) assert.equal(parseVideoId(s), ID, s);
+});
+
+test('parseVideoId rejects everything else', () => {
+  for (const s of ['', 'hello', null, 42, 'https://evil.com/watch?v=' + ID,
+    'https://youtube.com/watch?v=short', 'https://www.youtube.com/playlist?list=PL123'])
+    assert.equal(parseVideoId(s), null, String(s));
+});
+
+test('first song starts immediately, later songs queue', () => {
+  const r = new Room('A');
+  r.add(ID, 'one', 1000); r.add(ID, 'two', 2000);
+  assert.equal(r.current.title, 'one');
+  assert.equal(r.playing, true);
+  assert.deepEqual(r.queue.map(s => s.title), ['two']);
+  assert.equal(r.positionAt(6000), 5);
+});
+
+test('pause freezes, play resumes, seek moves the position', () => {
+  const r = new Room('A');
+  r.add(ID, 'one', 0);
+  r.pause(4000);
+  assert.equal(r.positionAt(99000), 4);
+  r.play(100000);
+  assert.equal(r.positionAt(101000), 5);
+  r.play(102000); // pressing play twice must not lose time
+  assert.equal(r.positionAt(102000), 6);
+  r.seek(60, 103000);
+  assert.equal(r.positionAt(104000), 61);
+  r.seek(-5, 105000); r.seek(NaN, 105000);
+  assert.equal(r.positionAt(105000), 0);
+});
+
+test('skipping the same song twice advances only once', () => {
+  const r = new Room('A');
+  r.add(ID, 'one', 0); r.add(ID, 'two', 0); r.add(ID, 'three', 0);
+  const first = r.current.id;
+  assert.equal(r.skip(first, 1000), true);
+  assert.equal(r.skip(first, 1001), false);
+  assert.equal(r.current.title, 'two');
+  assert.equal(r.positionAt(1000), 0);
+});
+
+test('skipping the last song leaves the room idle; adding restarts it', () => {
+  const r = new Room('A');
+  r.add(ID, 'one', 0);
+  r.skip(r.current.id, 1000);
+  assert.equal(r.current, null);
+  assert.equal(r.playing, false);
+  r.play(2000);
+  assert.equal(r.playing, false);
+  r.add(ID, 'two', 3000);
+  assert.equal(r.current.title, 'two');
+  assert.equal(r.playing, true);
+});
+
+test('remove takes a song out of the queue', () => {
+  const r = new Room('A');
+  r.add(ID, 'one', 0); r.add(ID, 'two', 0); r.add(ID, 'three', 0);
+  r.remove(r.queue[0].id);
+  assert.deepEqual(r.queue.map(s => s.title), ['three']);
+});
+
+test('names are cleaned up', () => {
+  const r = new Room('A');
+  r.join('1', '  Ada  '); r.join('2', ''); r.join('3', 'x'.repeat(99));
+  const names = r.snapshot().members.map(m => m.name);
+  assert.deepEqual(names, ['Ada', 'Guest', 'x'.repeat(30)]);
+});

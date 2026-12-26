@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Listening Room</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='%23f2b84b'/><circle cx='8' cy='8' r='2.5' fill='%2316211f'/></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="home" class="card" hidden>
+    <h1>Listen together</h1>
+    <p>Open a room, send the link, and everyone hears the same song at the same moment.</p>
+    <button id="create" class="primary">Create a room</button>
+    <form id="code-form" class="row">
+      <input id="code" aria-label="Room code" placeholder="Or enter a room code" maxlength="6" autocomplete="off" required>
+      <button>Go</button>
+    </form>
+  </main>
+
+  <main id="lobby" class="card" hidden>
+    <h1>Room <span class="room-code"></span></h1>
+    <form id="join-form">
+      <label for="name">Your name</label>
+      <div class="row">
+        <input id="name" maxlength="30" autocomplete="nickname" required>
+        <button class="primary">Join</button>
+      </div>
+    </form>
+  </main>
+
+  <main id="gone" class="card" hidden>
+    <h1 id="gone-title">This room has closed</h1>
+    <p id="gone-text">Rooms close a few minutes after the last person leaves.</p>
+    <a class="button primary" href="/">Start a new one</a>
+  </main>
+
+  <div id="room" hidden>
+    <header>
+      <h1>Room <span class="room-code"></span></h1>
+      <span id="connection" role="status"></span>
+      <button id="copy">Copy invite link</button>
+    </header>
+
+    <section id="stage" aria-label="Now playing">
+      <div id="screen">
+        <div id="player"></div>
+        <p id="idle">Nothing playing yet. Paste a YouTube link below to start.</p>
+      </div>
+      <h2 id="title"></h2>
+      <p id="hint" role="status" hidden>Your browser is holding the sound back. Click the video once to start it.</p>
+      <div id="timeline">
+        <span id="elapsed">0:00</span>
+        <input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Position in song" disabled>
+        <span id="length">0:00</span>
+      </div>
+      <div id="controls">
+        <button id="toggle" class="primary" disabled>Play</button>
+        <button id="skip" disabled>Skip</button>
+        <label id="volume-label">Your volume <input id="volume" type="range" min="0" max="100" value="70"></label>
+      </div>
+      <form id="add-form" class="row">
+        <input id="url" aria-label="YouTube link" placeholder="Paste a YouTube link" autocomplete="off" required>
+        <button>Add</button>
+      </form>
+      <p id="notice" role="status"></p>
+    </section>
+
+    <aside>
+      <h2>Listening <span id="count"></span></h2>
+      <ul id="members"></ul>
+      <h2>Up next</h2>
+      <ol id="queue"></ol>
+      <p id="queue-empty">The queue is empty.</p>
+    </aside>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
