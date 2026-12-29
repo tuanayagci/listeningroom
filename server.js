@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, parseVideoId } from './room.js';
@@ -9,14 +9,13 @@ const FILES = {
   '/': ['index.html', 'text/html'],
   '/style.css': ['style.css', 'text/css'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/rooms.js': ['rooms.js', 'text/javascript'],
   '/sync.js': ['sync.js', 'text/javascript'],
 };
-const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no look-alikes
-const MAX_ROOMS = 1000;
+const ROOM_ID = /^[a-z0-9][a-z0-9-]{2,49}$/;
+const AWAY_MS = 60_000; // an empty room pauses, unless someone is back within this time
 const MAX_QUEUE = 200;
 const MESSAGES_PER_10S = 100;
-
-const newRoomId = () => Array.from({ length: 6 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
 
 // Title from YouTube's public oEmbed endpoint. Dropped connections are common enough to retry;
 // if YouTube still can't be reached, the id stands in for the title.
@@ -35,28 +34,26 @@ export async function lookupVideo(videoId, fetchFn = fetch) {
   return { title: `YouTube video ${videoId}` };
 }
 
-export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeople = 50 } = {}) {
-  const rooms = new Map();   // id -> { room, sockets, timer }
+export function createApp({ lookup = lookupVideo, maxPeople = 12, maxRooms = 1000, clock = Date.now } = {}) {
+  const rooms = new Map();   // id -> { room, sockets, emptyAt }
 
-  function expireWhenEmpty(entry) {
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => rooms.delete(entry.room.id), emptyMs);
-    entry.timer.unref();
+  // Every valid link is a room, made the first time someone walks in.
+  function enter(id) {
+    let entry = rooms.get(id);
+    if (entry) return entry;
+    if (rooms.size >= maxRooms) {
+      const empty = [...rooms.values()].filter(e => e.sockets.size === 0);
+      if (!empty.length) return null;
+      rooms.delete(empty.reduce((a, b) => (b.emptyAt < a.emptyAt ? b : a)).room.id);
+    }
+    entry = { room: new Room(id), sockets: new Set(), emptyAt: null };
+    rooms.set(id, entry);
+    return entry;
   }
 
   const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
-    if (req.method === 'POST' && path === '/api/rooms') {
-      if (rooms.size >= MAX_ROOMS) { res.writeHead(503).end(); return; }
-      let id;
-      do id = newRoomId(); while (rooms.has(id));
-      const entry = { room: new Room(id), sockets: new Set(), timer: null };
-      rooms.set(id, entry);
-      expireWhenEmpty(entry);
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id }));
-      return;
-    }
-    const file = /^\/r\/\w+$/.test(path) ? FILES['/'] : Object.hasOwn(FILES, path) ? FILES[path] : null;
+    const file = /^\/r\/[\w-]+$/.test(path) ? FILES['/'] : Object.hasOwn(FILES, path) ? FILES[path] : null;
     if (req.method !== 'GET' || !file) { res.writeHead(404).end('Not found'); return; }
     try {
       const body = await readFile(new URL('./public/' + file[0], import.meta.url));
@@ -74,7 +71,7 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
     if (!origin) return true;
     try { return new URL(origin).host === req.headers.host; } catch { return false; }
   };
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096, verifyClient: sameSite });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient: sameSite });
 
   wss.on('connection', (ws, req) => {
     const send = m => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
@@ -83,10 +80,10 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
 
-    const entry = rooms.get(new URL(req.url, 'http://x').searchParams.get('room')?.toUpperCase());
-    if (!entry) { send({ type: 'no-room' }); ws.close(); return; }
+    const roomId = new URL(req.url, 'http://x').searchParams.get('room')?.toLowerCase() ?? '';
+    if (!ROOM_ID.test(roomId)) { send({ type: 'bad-room' }); ws.close(); return; }
 
-    const { room, sockets } = entry;
+    let entry, room, sockets; // set on joining
     const me = randomUUID();
     let joined = false, adding = false;
     let windowStart = 0, count = 0;
@@ -100,7 +97,7 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
       const found = await lookup(videoId);
       if (found.error) return notice(found.error);
       if (room.queue.length >= MAX_QUEUE) return notice('The queue is full.');
-      room.add(videoId, found.title, Date.now());
+      room.add(videoId, found.title, clock());
       broadcast();
     }
 
@@ -110,15 +107,18 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
       let m;
       try { m = JSON.parse(data); } catch { return; }
       if (!m || typeof m !== 'object') return;
-      const now = Date.now();
+      const now = clock();
       if (m.type === 'ping') return send({ type: 'pong', t: m.t, now });
       if (m.type === 'join' && !joined) {
-        if (sockets.size >= maxPeople) { send({ type: 'full' }); return ws.close(); }
+        entry = enter(roomId);
+        if (!entry || entry.sockets.size >= maxPeople) { send({ type: 'full' }); return ws.close(); }
+        ({ room, sockets } = entry);
         joined = true;
-        clearTimeout(entry.timer);
+        if (sockets.size === 0 && entry.emptyAt !== null && now - entry.emptyAt > AWAY_MS) room.pause(entry.emptyAt);
+        room.name ??= String(m.roomName ?? '').trim().slice(0, 40) || null;
         sockets.add(ws);
         room.join(me, m.name);
-        send({ type: 'welcome', you: me });
+        send({ type: 'welcome', you: me, fresh: !room.used });
         return broadcast();
       }
       if (!joined) return;
@@ -128,6 +128,7 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
           adding = true;
           try { await add(m.url); } finally { adding = false; }
           return;
+        case 'restore': if (!room.restore(m, now)) return; break;
         case 'remove': room.remove(m.id); break;
         case 'play': room.play(now); break;
         case 'pause': room.pause(now); break;
@@ -149,7 +150,7 @@ export function createApp({ lookup = lookupVideo, emptyMs = 5 * 60_000, maxPeopl
       if (!joined) return;
       sockets.delete(ws);
       room.leave(me);
-      if (sockets.size === 0) expireWhenEmpty(entry);
+      if (sockets.size === 0) entry.emptyAt = clock();
       else broadcast();
     });
   });

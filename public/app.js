@@ -1,7 +1,8 @@
 import { targetPosition, needsSeek, bestOffset } from './sync.js';
+import { makeRoomId, nameFromId, whatToRestore, faceFor } from './rooms.js';
 
 const $ = id => document.getElementById(id);
-const roomId = location.pathname.match(/^\/r\/(\w+)$/)?.[1]?.toUpperCase();
+const roomId = location.pathname.match(/^\/r\/([\w-]+)$/)?.[1]?.toLowerCase();
 const PERMANENT_ERRORS = new Set([2, 100, 101, 150]); // bad id, removed, embedding not allowed
 
 let ws, state = null, me = null, name = '', retry = 0, gone = false;
@@ -15,6 +16,26 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
+// ---------- Rooms this browser remembers ----------
+
+function savedRooms() {
+  try { return JSON.parse(store.get('rooms')) ?? {}; } catch { return {}; }
+}
+function saveRoom(id, changes) {
+  const rooms = savedRooms();
+  rooms[id] = { ...rooms[id], ...changes };
+  store.set('rooms', JSON.stringify(rooms));
+}
+const roomTitle = () => state?.name || savedRooms()[roomId]?.name || nameFromId(roomId);
+
+let restoring = false; // our saved songs are on their way to the server; don't overwrite them yet
+function remember() {
+  if (!state || gone || (restoring && !state.current)) return;
+  const { name, current, queue, playing } = state, now = Date.now();
+  saveRoom(roomId, { name: name || roomTitle(), current, queue, playing, position: targetPosition(state, now, offset), savedAt: now });
+}
+setInterval(() => { if (ws?.readyState === WebSocket.OPEN) remember(); }, 5000);
+
 // ---------- Connection ----------
 
 const send = m => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
@@ -25,23 +46,31 @@ function connect() {
   ws.onopen = () => {
     retry = 0; samples = [];
     $('connection').textContent = '';
-    send({ type: 'join', name });
+    send({ type: 'join', name, roomName: savedRooms()[roomId]?.name });
     for (let i = 0; i < 4; i++) setTimeout(ping, i * 250);
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.type === 'state') { state = m; lastSeek = 0; render(); tick(); }
-    else if (m.type === 'welcome') me = m.you;
+    if (m.type === 'state') { state = m; lastSeek = 0; render(); tick(); remember(); }
+    else if (m.type === 'welcome') {
+      me = m.you;
+      const saved = m.fresh && whatToRestore(savedRooms()[roomId], Date.now());
+      if (m.fresh) loadedId = null;
+      if (saved) {
+        restoring = true;
+        setTimeout(() => { restoring = false; }, 3000);
+        send({ type: 'restore', ...saved });
+      }
+    }
     else if (m.type === 'notice') notice(m.text);
     else if (m.type === 'pong') {
       samples = [...samples, { sent: m.t, received: Date.now(), server: m.now }].slice(-8);
       offset = bestOffset(samples);
-    } else if (m.type === 'no-room' || m.type === 'full') {
+    } else if (m.type === 'bad-room' || m.type === 'full') {
       gone = true;
-      if (m.type === 'full') {
-        $('gone-title').textContent = 'This room is full';
-        $('gone-text').textContent = 'Try again when someone leaves, or start your own room.';
-      }
+      const full = m.type === 'full';
+      $('gone-title').textContent = full ? "It's packed in there" : "That link doesn't look right";
+      $('gone-text').textContent = full ? 'The room is full. Try again when someone leaves.' : 'Ask your friend to send it again, or make a room of your own.';
       player?.destroy(); player = null; ready = false;
       show('gone');
     }
@@ -139,10 +168,13 @@ function clock(s) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
+const fillSlider = el => el.style.setProperty('--fill', `${100 * el.value / el.max}%`);
+
 function drawTime(position, length) {
   $('seek').disabled = !length;
   $('seek').max = Math.max(1, Math.floor(length));
   $('seek').value = position;
+  fillSlider($('seek'));
   $('seek').setAttribute('aria-valuetext', clock(position));
   $('elapsed').textContent = clock(length ? Math.min(position, length) : position);
   $('length').textContent = clock(length);
@@ -162,12 +194,16 @@ function render() {
   $('toggle').textContent = playing ? 'Pause' : 'Play';
   $('toggle').disabled = $('skip').disabled = !current;
   if (!current) drawTime(0, 0);
-  document.title = current ? `${current.title} · Room ${roomId}` : `Room ${roomId}`;
+  const title = roomTitle();
+  for (const el of document.querySelectorAll('.room-title')) el.textContent = title;
+  document.title = current ? `${current.title} · ${title}` : title;
 
-  $('count').textContent = members.length;
   $('members').replaceChildren(...members.map(m => {
-    const li = document.createElement('li');
-    li.textContent = m.id === me ? `${m.name} (you)` : m.name;
+    const li = document.createElement('li'), face = document.createElement('span');
+    face.className = 'face';
+    face.textContent = faceFor(m.name);
+    face.setAttribute('aria-hidden', 'true');
+    li.append(face, m.id === me ? `${m.name} (you)` : m.name);
     return li;
   }));
   $('queue-empty').hidden = queue.length > 0;
@@ -184,25 +220,25 @@ function render() {
 
 $('toggle').onclick = () => send({ type: state.playing ? 'pause' : 'play' });
 $('skip').onclick = () => { if (state.current) send({ type: 'skip', id: state.current.id }); };
-$('seek').oninput = () => { dragging = true; $('elapsed').textContent = clock(+$('seek').value); };
+$('seek').oninput = () => { dragging = true; fillSlider($('seek')); $('elapsed').textContent = clock(+$('seek').value); };
 $('seek').onchange = () => { dragging = false; send({ type: 'seek', position: +$('seek').value }); };
-$('volume').oninput = () => { store.set('volume', $('volume').value); if (ready) player.setVolume(+$('volume').value); };
+$('volume').oninput = () => { fillSlider($('volume')); store.set('volume', $('volume').value); if (ready) player.setVolume(+$('volume').value); };
 $('add-form').onsubmit = e => { e.preventDefault(); send({ type: 'add', url: $('url').value }); $('url').value = ''; };
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);
-    $('copy').textContent = 'Link copied';
-    setTimeout(() => { $('copy').textContent = 'Copy invite link'; }, 2000);
+    $('copy').textContent = 'Link copied!';
+    setTimeout(() => { $('copy').textContent = 'Invite a friend'; }, 2000);
   } catch { notice(`Copy this link: ${location.href}`); }
 };
-$('create').onclick = async () => {
-  $('create').disabled = true;
-  try {
-    const res = await fetch('/api/rooms', { method: 'POST' });
-    location.href = '/r/' + (await res.json()).id;
-  } catch { $('create').disabled = false; $('create').textContent = "Couldn't create a room. Try again"; }
+$('room-form').onsubmit = e => {
+  e.preventDefault();
+  const title = $('room-name').value.trim();
+  if (!title) return;
+  const id = makeRoomId(title);
+  saveRoom(id, { name: title, savedAt: Date.now() });
+  location.href = '/r/' + id;
 };
-$('code-form').onsubmit = e => { e.preventDefault(); location.href = '/r/' + encodeURIComponent($('code').value.trim().toUpperCase()); };
 $('join-form').onsubmit = e => {
   e.preventDefault();
   name = $('name').value;
@@ -211,7 +247,38 @@ $('join-form').onsubmit = e => {
   connect();
 };
 
-for (const el of document.querySelectorAll('.room-code')) el.textContent = roomId ?? '';
+function renderHome() {
+  const myName = store.get('name');
+  $('hello').textContent = myName ? `Hi, ${myName}!` : 'Hi there!';
+  const rooms = Object.entries(savedRooms()).sort((a, b) => (b[1].savedAt ?? 0) - (a[1].savedAt ?? 0));
+  $('mine').hidden = !rooms.length;
+  $('room-label').textContent = rooms.length ? 'Make another room' : 'Name your room';
+  $('rooms').replaceChildren(...rooms.map(([id, r]) => {
+    const li = document.createElement('li'), link = document.createElement('a'), song = document.createElement('small'), b = document.createElement('button');
+    const title = r.name || nameFromId(id);
+    link.href = '/r/' + id;
+    song.textContent = r.current ? `Last on: ${r.current.title}` : 'No songs yet';
+    link.append(title, song);
+    b.className = 'quiet';
+    b.textContent = 'Forget';
+    b.setAttribute('aria-label', `Forget ${title}`);
+    b.onclick = () => {
+      if (!confirm(`Forget "${title}" on this device? Its link will still work.`)) return;
+      const all = savedRooms();
+      delete all[id];
+      store.set('rooms', JSON.stringify(all));
+      renderHome();
+    };
+    li.append(link, b);
+    return li;
+  }));
+}
+
 $('volume').value = store.get('volume') ?? 70;
-if (roomId) { $('name').value = store.get('name') ?? ''; show('lobby'); $('name').focus(); loadApi(); }
-else show('home');
+fillSlider($('volume'));
+if (roomId) {
+  for (const el of document.querySelectorAll('.room-title')) el.textContent = roomTitle();
+  document.title = roomTitle();
+  $('name').value = store.get('name') ?? '';
+  show('lobby'); $('name').focus(); loadApi();
+} else { renderHome(); show('home'); }

@@ -78,3 +78,12 @@ test('names are cleaned up', () => {
   const names = r.snapshot().members.map(m => m.name);
   assert.deepEqual(names, ['Ada', 'Guest', 'x'.repeat(30)]);
 });
+
+test('restore ignores rubbish and never overwrites a used room', () => {
+  const r = new Room('a');
+  assert.equal(r.restore({ current: { videoId: '<bad>' }, queue: 'x', position: 'x' }, 0), true);
+  assert.equal(r.current, null);
+  r.restore({ queue: [null, { videoId: ID, title: 5 }], position: 9 }, 0);
+  assert.deepEqual([r.current.title, r.queue.length, r.position], ['5', 0, 0]);
+  assert.equal(r.restore({ current: { videoId: ID, title: 'x' }, queue: [] }, 0), false);
+});

@@ -3,49 +3,58 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
   <title>Listening Room</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='%23f2b84b'/><circle cx='8' cy='8' r='2.5' fill='%2316211f'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='%238e1b1f'/><circle cx='8' cy='8' r='3' fill='%230b0c0e'/></svg>">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Grenze+Gotisch:wght@500;700&display=swap">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main id="home" class="card" hidden>
-    <h1>Listen together</h1>
-    <p>Open a room, send the link, and everyone hears the same song at the same moment.</p>
-    <button id="create" class="primary">Create a room</button>
-    <form id="code-form" class="row">
-      <input id="code" aria-label="Room code" placeholder="Or enter a room code" maxlength="6" autocomplete="off" required>
-      <button>Go</button>
+    <h1 id="hello">Hi there!</h1>
+    <section id="mine" hidden>
+      <h2>Your rooms</h2>
+      <ul id="rooms"></ul>
+    </section>
+    <form id="room-form">
+      <label for="room-name" id="room-label">Name your room</label>
+      <div class="row">
+        <input id="room-name" maxlength="40" placeholder="Songs for the abyss" autocomplete="off" required>
+        <button class="primary">Make it</button>
+      </div>
     </form>
   </main>
 
   <main id="lobby" class="card" hidden>
-    <h1>Room <span class="room-code"></span></h1>
+    <h1 class="room-title"></h1>
     <form id="join-form">
-      <label for="name">Your name</label>
+      <label for="name">Who's this?</label>
       <div class="row">
-        <input id="name" maxlength="30" autocomplete="nickname" required>
-        <button class="primary">Join</button>
+        <input id="name" maxlength="30" placeholder="Your name" autocomplete="nickname" required>
+        <button class="primary">Come in</button>
       </div>
     </form>
   </main>
 
   <main id="gone" class="card" hidden>
-    <h1 id="gone-title">This room has closed</h1>
-    <p id="gone-text">Rooms close a few minutes after the last person leaves.</p>
-    <a class="button primary" href="/">Start a new one</a>
+    <h1 id="gone-title"></h1>
+    <p id="gone-text"></p>
+    <a class="button primary" href="/">Back to your rooms</a>
   </main>
 
   <div id="room" hidden>
     <header>
-      <h1>Room <span class="room-code"></span></h1>
+      <a href="/" id="back">All rooms</a>
+      <h1 class="room-title"></h1>
       <span id="connection" role="status"></span>
-      <button id="copy">Copy invite link</button>
+      <button id="copy">Invite a friend</button>
     </header>
 
     <section id="stage" aria-label="Now playing">
       <div id="screen">
         <div id="player"></div>
-        <p id="idle">Nothing playing yet. Paste a YouTube link below to start.</p>
+        <p id="idle">It's quiet in here. Paste a YouTube link below to put something on.</p>
       </div>
       <h2 id="title"></h2>
       <p id="hint" role="status" hidden>Your browser is holding the sound back. Click the video once to start it.</p>
@@ -61,17 +70,17 @@
       </div>
       <form id="add-form" class="row">
         <input id="url" aria-label="YouTube link" placeholder="Paste a YouTube link" autocomplete="off" required>
-        <button>Add</button>
+        <button>Add it</button>
       </form>
       <p id="notice" role="status"></p>
     </section>
 
     <aside>
-      <h2>Listening <span id="count"></span></h2>
+      <h2>Who's here</h2>
       <ul id="members"></ul>
       <h2>Up next</h2>
       <ol id="queue"></ol>
-      <p id="queue-empty">The queue is empty.</p>
+      <p id="queue-empty">Nothing yet. Your pick!</p>
     </aside>
   </div>
   <script type="module" src="/app.js"></script>

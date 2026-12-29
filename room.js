@@ -20,6 +20,8 @@ export function parseVideoId(text) {
 export class Room {
   constructor(id) {
     this.id = id;
+    this.name = null;
+    this.used = false;   // has this room ever held a song?
     this.members = new Map();
     this.queue = [];
     this.current = null;
@@ -52,8 +54,24 @@ export class Room {
   }
 
   add(videoId, title, now) {
+    this.used = true;
     this.queue.push({ id: this.nextItem++, videoId, title });
     if (!this.current) this.#advance(now);
+  }
+
+  // Put back what a visitor's browser remembers, unless the room already has a life of its own.
+  restore({ current, queue, position, playing }, now) {
+    if (this.used) return false;
+    const clean = s => /^[\w-]{11}$/.test(s?.videoId ?? '')
+      ? [{ videoId: s.videoId, title: String(s.title ?? s.videoId).slice(0, 200) }] : [];
+    const first = clean(current);
+    const songs = [...first, ...(Array.isArray(queue) ? queue : []).slice(0, 200).flatMap(clean)];
+    for (const s of songs) this.add(s.videoId, s.title, now);
+    if (songs.length) {
+      const at = first.length && Number.isFinite(position) ? Math.max(0, position) : 0;
+      this.#set(playing === true, at, now);
+    }
+    return true;
   }
 
   remove(itemId) { this.queue = this.queue.filter(s => s.id !== itemId); }
@@ -74,6 +92,7 @@ export class Room {
 
   snapshot() {
     return {
+      name: this.name,
       current: this.current,
       playing: this.playing,
       position: this.position,
