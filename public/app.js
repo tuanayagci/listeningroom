@@ -39,6 +39,14 @@ setInterval(() => { if (ws?.readyState === WebSocket.OPEN) remember(); }, 5000);
 // ---------- Connection ----------
 
 const send = m => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
+let joined = false, waitingSong = null; // a song pasted before we're connected
+function addSong() {
+  const url = $('url').value;
+  if (!joined && waitingSong) return notice('Still connecting. Try again in a moment.');
+  if (joined) send({ type: 'add', url });
+  else { waitingSong = url; notice('Connecting. Your song goes in as soon as we are.'); }
+  $('url').value = '';
+}
 const ping = () => send({ type: 'ping', t: Date.now() });
 
 function connect() {
@@ -61,6 +69,8 @@ function connect() {
         setTimeout(() => { restoring = false; }, 3000);
         send({ type: 'restore', ...saved });
       }
+      joined = true;
+      if (waitingSong) { send({ type: 'add', url: waitingSong }); waitingSong = null; }
     }
     else if (m.type === 'notice') notice(m.text);
     else if (m.type === 'pong') {
@@ -76,6 +86,7 @@ function connect() {
     }
   };
   ws.onclose = () => {
+    joined = false;
     if (gone) return;
     $('connection').textContent = 'Reconnecting…';
     setTimeout(connect, Math.min(8000, 500 * 2 ** retry++));
@@ -223,7 +234,7 @@ $('skip').onclick = () => { if (state.current) send({ type: 'skip', id: state.cu
 $('seek').oninput = () => { dragging = true; fillSlider($('seek')); $('elapsed').textContent = clock(+$('seek').value); };
 $('seek').onchange = () => { dragging = false; send({ type: 'seek', position: +$('seek').value }); };
 $('volume').oninput = () => { fillSlider($('volume')); store.set('volume', $('volume').value); if (ready) player.setVolume(+$('volume').value); };
-$('add-form').onsubmit = e => { e.preventDefault(); send({ type: 'add', url: $('url').value }); $('url').value = ''; };
+$('add-form').onsubmit = e => { e.preventDefault(); addSong(); };
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);
@@ -244,6 +255,7 @@ $('join-form').onsubmit = e => {
   name = $('name').value;
   store.set('name', name);
   show('room');
+  $('connection').textContent = 'Connecting…';
   connect();
 };
 
