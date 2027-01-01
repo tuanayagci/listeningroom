@@ -82,7 +82,11 @@ export function parsePlaylistId(text) {
 const withoutBrackets = s => s.replace(/[([{].*?[)\]}]/g, ' ').replace(/\s+/g, ' ').trim();
 export const artistOf = title => withoutBrackets(title).split(/\s[-–—|]\s/)[0].trim() || title;
 // Just the song's name, so different uploads of it compare equal: "Queen - X - Remastered 2011" -> " x "
-export const songOf = title => plain(withoutBrackets(title).split(/\s[-–—|]\s/)[1] ?? withoutBrackets(title));
+// Some uploads put the artist second, so say who it is when you know.
+export function songOf(title, artist = '') {
+  const [first, second] = withoutBrackets(title).split(/\s[-–—|]\s/).map(plain);
+  return !second || second === plain(artist) ? first : second;
+}
 
 function remember(cache, key, value) {
   if (cache.size >= 1000) cache.delete(cache.keys().next().value);
@@ -162,7 +166,7 @@ export function createYouTube(apiKey, fetchFn = fetch) {
     if (!apiKey) return [];
     const seen = new Set();
     const songs = (await search(`${artist} official audio`, 25)).filter(v => {
-      const title = plain(v.title), song = songOf(v.title);
+      const title = plain(v.title), song = songOf(v.title, artist);
       if (!v.embeddable || v.length < 90 || v.length > 600 || seen.has(song)) return false;
       if (OTHER_VERSIONS.some(w => title.includes(` ${w} `))) return false;
       seen.add(song);

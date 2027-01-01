@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf } from '../lookup.js';
+import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf, songOf } from '../lookup.js';
 
 function fakeFetch(...steps) {
   let calls = 0;
@@ -145,4 +145,9 @@ test('bad or private playlists are not blamed on the search limit', async () => 
   assert.match(await ask(400, 'invalidValue'), /private/);
   assert.match(await ask(403, 'playlistItemsNotAccessible'), /private/);
   assert.match(await ask(403, 'quotaExceeded'), /answering/);
+});
+
+test('a song is recognised whichever way round its title is', () => {
+  const names = ['The Killers - Somebody Told Me (Official Music Video)', 'Somebody Told Me - The Killers', 'Somebody Told Me', 'The Killers - Somebody Told Me - Remastered'];
+  assert.deepEqual([...new Set(names.map(n => songOf(n, 'The Killers')))], [' somebody told me ']);
 });
