@@ -88,6 +88,9 @@ export function songOf(title, artist = '') {
   return !second || second === plain(artist) ? first : second;
 }
 
+// Uploads name the same song in endless ways, so look for its name anywhere in the title.
+export const isHeard = (title, names) => names.some(n => n.trim() && plain(title).includes(n));
+
 function remember(cache, key, value) {
   if (cache.size >= 1000) cache.delete(cache.keys().next().value);
   cache.set(key, value);
@@ -164,12 +167,12 @@ export function createYouTube(apiKey, fetchFn = fetch) {
     const key = plain(artist);
     if (artists.has(key)) return artists.get(key);
     if (!apiKey) return [];
-    const seen = new Set();
+    const seen = [];
     const songs = (await search(`${artist} official audio`, 25)).filter(v => {
-      const title = plain(v.title), song = songOf(v.title, artist);
-      if (!v.embeddable || v.length < 90 || v.length > 600 || seen.has(song)) return false;
+      const title = plain(v.title);
+      if (!v.embeddable || v.length < 90 || v.length > 600 || isHeard(v.title, seen)) return false;
       if (OTHER_VERSIONS.some(w => title.includes(` ${w} `))) return false;
-      seen.add(song);
+      seen.push(songOf(v.title, artist));
       return true;
     }).map(v => ({ videoId: v.id, title: v.title }));
     return remember(artists, key, songs);

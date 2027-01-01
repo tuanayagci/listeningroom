@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf, songOf } from '../lookup.js';
+import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf, songOf, isHeard } from '../lookup.js';
 
 function fakeFetch(...steps) {
   let calls = 0;
@@ -150,4 +150,11 @@ test('bad or private playlists are not blamed on the search limit', async () => 
 test('a song is recognised whichever way round its title is', () => {
   const names = ['The Killers - Somebody Told Me (Official Music Video)', 'Somebody Told Me - The Killers', 'Somebody Told Me', 'The Killers - Somebody Told Me - Remastered'];
   assert.deepEqual([...new Set(names.map(n => songOf(n, 'The Killers')))], [' somebody told me ']);
+});
+
+test('a video counts as heard when its title contains a song that played', () => {
+  const names = ['The Killers - Mr. Brightside', 'The Killers - Human (Official Music Video)'].map(t => songOf(t, 'The Killers'));
+  for (const t of ['Mr. Brightside HQ (The Killers)', 'The Killers - Mr Brightside (Lyrics)', 'The Killers Human Official Audio']) assert.equal(isHeard(t, names), true, t);
+  for (const t of ['The Killers - When You Were Young', 'The Killers - Humanity']) assert.equal(isHeard(t, names), false, t);
+  assert.equal(isHeard('The Killers - Human', ['  ', '']), false);
 });
