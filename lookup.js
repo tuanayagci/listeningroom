@@ -132,7 +132,9 @@ export function createYouTube(apiKey, fetchFn = fetch) {
     if (searches.has(key)) return searches.get(key);
     if (!apiKey) return { error: "Search isn't switched on yet. Paste a YouTube link instead." };
     try {
-      const songs = (await search(q, 10)).filter(v => v.embeddable).slice(0, 8)
+      const unasked = OTHER_VERSIONS.filter(w => !plain(q).includes(` ${w} `));
+      const other = v => unasked.some(w => plain(v.title).includes(` ${w} `)); // karaoke, covers... go last
+      const songs = (await search(q, 10)).filter(v => v.embeddable).sort((a, b) => other(a) - other(b)).slice(0, 8)
         .map(v => ({ videoId: v.id, title: v.title, channel: v.channel, length: v.length }));
       return songs.length ? remember(searches, key, { songs }) : { error: `Nothing found for "${q}".` };
     } catch { return { error: NOT_ANSWERING }; }

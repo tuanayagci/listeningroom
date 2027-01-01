@@ -181,3 +181,11 @@ test('search problems give a clear message', async () => {
   assert.match((await createYouTube('KEY', web({}, 403)).searchSongs('x')).error, /answering/);
   assert.match((await createYouTube('KEY', web({ items: [] }, 200)).searchSongs('x')).error, /Nothing/);
 });
+
+test('search puts karaoke, covers and live versions last, unless asked for', async () => {
+  const all = ['Band - Song (Karaoke) / COVER', 'Band - Song', 'Band - Song (Live)', 'Band - Song (Lyrics)'].map((title, i) => ({ id: 'v' + i, snippet: { title, channelTitle: 'C' }, contentDetails: { duration: 'PT3M' }, status: { embeddable: true } }));
+  const web = async url => Response.json({ items: url.includes('/search?') ? all.map(x => ({ id: { videoId: x.id } })) : all });
+  const order = async q => (await createYouTube('KEY', web).searchSongs(q)).songs.map(s => s.videoId).join();
+  assert.equal(await order('band song'), 'v1,v3,v0,v2');
+  assert.equal(await order('band song live'), 'v1,v2,v3,v0');
+});
