@@ -41,10 +41,11 @@ setInterval(() => { if (ws?.readyState === WebSocket.OPEN) remember(); }, 5000);
 const send = m => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
 let joined = false, waitingSong = null; // a song pasted before we're connected
 function addSong() {
+  closeResults();
   const url = $('url').value;
   if (!joined && waitingSong) return notice('Still connecting. Try again in a moment.');
   if (joined) send({ type: 'add', url });
-  else { waitingSong = url; notice('Connecting. Your song goes in as soon as we are.'); }
+  else { waitingSong = url; notice('Connecting. That goes through as soon as we are.'); }
   $('url').value = '';
 }
 const ping = () => send({ type: 'ping', t: Date.now() });
@@ -75,6 +76,7 @@ function connect() {
       if (waitingSong) { send({ type: 'add', url: waitingSong }); waitingSong = null; }
     }
     else if (m.type === 'chat') showMessage(m.message);
+    else if (m.type === 'results') showResults(m);
     else if (m.type === 'notice') notice(m.text);
     else if (m.type === 'pong') {
       samples = [...samples, { sent: m.t, received: Date.now(), server: m.now }].slice(-8);
@@ -239,6 +241,30 @@ function render() {
   }));
 }
 
+// Songs found for what this person typed. Picking one adds it for everyone.
+function showResults({ q, songs }) {
+  $('results-title').textContent = `Results for "${q}"`;
+  $('results-list').replaceChildren(...songs.map(s => {
+    const li = document.createElement('li'), t = document.createElement('span'), by = document.createElement('small'), b = document.createElement('button');
+    by.textContent = s.length ? `${s.channel} · ${clock(s.length)}` : s.channel;
+    t.append(s.title, by);
+    b.type = 'button';
+    b.textContent = 'Add';
+    b.setAttribute('aria-label', `Add ${s.title}`);
+    b.onclick = () => {
+      if (!joined) return notice('Still connecting. Try again in a moment.');
+      send({ type: 'add', url: `https://youtu.be/${s.videoId}` });
+      closeResults();
+      $('url').focus({ preventScroll: true });
+    };
+    li.append(t, b);
+    return li;
+  }));
+  $('results').hidden = false;
+  $('results-list').scrollTop = 0;
+}
+function closeResults() { $('results').hidden = true; }
+
 function showMessage({ name: from, text, at }) {
   const box = $('chat'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const p = document.createElement('p'), who = document.createElement('strong'), when = document.createElement('time');
@@ -265,6 +291,7 @@ $('seek').oninput = () => { dragging = true; fillSlider($('seek')); $('elapsed')
 $('seek').onchange = () => { dragging = false; send({ type: 'seek', position: +$('seek').value }); };
 $('volume').oninput = () => { fillSlider($('volume')); store.set('volume', $('volume').value); if (ready) player.setVolume(+$('volume').value); };
 $('add-form').onsubmit = e => { e.preventDefault(); addSong(); };
+$('results-close').onclick = closeResults;
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf, songOf, isHeard } from '../lookup.js';
+import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf, songOf, isHeard, looksLikeLink } from '../lookup.js';
 
 function fakeFetch(...steps) {
   let calls = 0;
@@ -157,4 +157,27 @@ test('a video counts as heard when its title contains a song that played', () =>
   for (const t of ['Mr. Brightside HQ (The Killers)', 'The Killers - Mr Brightside (Lyrics)', 'The Killers Human Official Audio']) assert.equal(isHeard(t, names), true, t);
   for (const t of ['The Killers - When You Were Young', 'The Killers - Humanity']) assert.equal(isHeard(t, names), false, t);
   assert.equal(isHeard('The Killers - Human', ['  ', '']), false);
+});
+
+test('links are told apart from typed song names', () => {
+  for (const t of ['https://example.com/x', 'youtu.be/dQw4w9WgXcQ', 'www.youtube.com/watch?v=x', 'spotify:track:abc']) assert.equal(looksLikeLink(t), true, t);
+  for (const t of ['Mr. Brightside', 'AC/DC Thunderstruck', 'AC/DC', 'P.O.D. - Alive', 'bohemian', 'Duman - Senden Daha Güzel', 'https is a song']) assert.equal(looksLikeLink(t), false, t);
+});
+
+test('search lists playable videos and never repeats a search', async () => {
+  let searches = 0;
+  const v = (id, embeddable) => ({ id, snippet: { title: 'T' + id, channelTitle: 'C' }, contentDetails: { duration: 'PT3M5S' }, status: { embeddable } });
+  const all = [v('a', true), v('b', false)];
+  const web = async url => url.includes('/search?') ? (searches++, Response.json({ items: all.map(x => ({ id: { videoId: x.id } })) })) : Response.json({ items: all });
+  const { searchSongs } = createYouTube('KEY', web);
+  assert.deepEqual(await searchSongs('Güzel  Song'), { songs: [{ videoId: 'a', title: 'Ta', channel: 'C', length: 185 }] });
+  await searchSongs('güzel song');
+  assert.equal(searches, 1);
+});
+
+test('search problems give a clear message', async () => {
+  const web = (body, status) => async () => Response.json(body, { status });
+  assert.match((await createYouTube('', web({}, 200)).searchSongs('x')).error, /switched on/);
+  assert.match((await createYouTube('KEY', web({}, 403)).searchSongs('x')).error, /answering/);
+  assert.match((await createYouTube('KEY', web({ items: [] }, 200)).searchSongs('x')).error, /Nothing/);
 });

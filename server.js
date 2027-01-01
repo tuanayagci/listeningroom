@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, parseVideoId } from './room.js';
-import { artistOf, createYouTube, lookupVideo, parsePlaylistId, parseSpotifyId, isHeard, songOf } from './lookup.js';
+import { artistOf, createYouTube, lookupVideo, parsePlaylistId, parseSpotifyId, isHeard, looksLikeLink, songOf } from './lookup.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'],
@@ -22,10 +22,11 @@ const youtube = createYouTube(process.env.YOUTUBE_API_KEY);
 
 export function createApp({
   lookup = lookupVideo, lookupSpotify = youtube.lookupSpotify,
-  lookupPlaylist = youtube.lookupPlaylist, findMore = youtube.findMore,
+  lookupPlaylist = youtube.lookupPlaylist, findMore = youtube.findMore, searchSongs = youtube.searchSongs,
   maxPeople = 12, maxRooms = 1000, clock = Date.now,
 } = {}) {
   const rooms = new Map();   // id -> { room, sockets, emptyAt }
+  const titles = new Map();  // videoId -> title, for songs already seen in search results
 
   // Every valid link is a room, made the first time someone walks in.
   function enter(id) {
@@ -125,7 +126,19 @@ export function createApp({
       notice(`Added ${added} ${added === 1 ? 'song' : 'songs'} from "${found.title}".`);
     }
 
-    async function add(url) {
+    async function add(text) {
+      if (typeof text !== 'string' || !text.trim()) return;
+      const url = text.trim();
+      if (!looksLikeLink(url)) {
+        const q = url.slice(0, 100);
+        notice('Searching…');
+        const found = await searchSongs(q);
+        if (found.error) return notice(found.error);
+        notice('');
+        if (titles.size > 5000) titles.clear();
+        for (const s of found.songs) titles.set(s.videoId, s.title);
+        return send({ type: 'results', q, songs: found.songs });
+      }
       const playlistId = parsePlaylistId(url);
       if (playlistId) return addPlaylist(playlistId);
       if (/spotify\.com\/(intl-[a-z-]+\/)?(playlist|album)\//i.test(url)) {
@@ -135,7 +148,7 @@ export function createApp({
       const videoId = spotifyId ? null : parseVideoId(url);
       if (!spotifyId && !videoId) return notice("That doesn't look like a YouTube link or a Spotify link to a single song.");
       if (spotifyId) notice('Finding that song on YouTube…');
-      const found = spotifyId ? await lookupSpotify(spotifyId) : { videoId, ...await lookup(videoId) };
+      const found = spotifyId ? await lookupSpotify(spotifyId) : { videoId, ...(titles.has(videoId) ? { title: titles.get(videoId) } : await lookup(videoId)) };
       if (found.error) return notice(found.error);
       if (room.queue.length >= MAX_QUEUE) return notice('The queue is full.');
       room.add(found.videoId, found.title, clock());
@@ -166,7 +179,7 @@ export function createApp({
       if (!joined) return;
       switch (m.type) {
         case 'add':
-          if (adding) return notice('Still adding your last song. Try again in a moment.');
+          if (adding) return notice('Still working on your last one. Try again in a moment.');
           adding = true;
           try { await add(m.url); } finally { adding = false; }
           return;

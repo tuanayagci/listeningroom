@@ -54,7 +54,7 @@
     <section id="stage" aria-label="Now playing">
       <div id="screen">
         <div id="player"></div>
-        <p id="idle">It's quiet in here. Paste a YouTube or Spotify link below to put something on.</p>
+        <p id="idle">It's quiet in here. Type a song name below to put something on.</p>
       </div>
       <h2 id="title"></h2>
       <p id="hint" role="status" hidden>Your browser is holding the sound back. Click the video once to start it.</p>
@@ -69,10 +69,17 @@
         <label id="volume-label">Your volume <input id="volume" type="range" min="0" max="100" value="70"></label>
       </div>
       <form id="add-form" class="row">
-        <input id="url" aria-label="YouTube song, YouTube playlist or Spotify song link" placeholder="Song or playlist link" autocomplete="off" required>
-        <button>Add it</button>
+        <input id="url" aria-label="Song name, or a YouTube or Spotify link" placeholder="Song name or link" maxlength="500" autocomplete="off" required>
+        <button>Go</button>
       </form>
       <p id="notice" role="status"></p>
+      <section id="results" aria-labelledby="results-title" hidden>
+        <div id="results-head">
+          <h2 id="results-title" role="status"></h2>
+          <button id="results-close" class="quiet">Close</button>
+        </div>
+        <ul id="results-list"></ul>
+      </section>
     </section>
 
     <aside>

@@ -272,3 +272,41 @@ test('automatic picks skip other videos of a song that already played', async t 
   a.send({ type: 'add', url: URL1 });
   assert.equal((await a.until(m => m.type === 'state' && m.queue.length)).queue[0].title, 'The Killers - Human');
 });
+
+test('typing a song name shows results to that person only, and adds nothing', async t => {
+  const songs = [{ videoId: 'dQw4w9WgXcQ', title: 'T', channel: 'C', length: 9 }], asked = [];
+  const { base, create } = await start(t, { searchSongs: async q => (asked.push(q), { songs }) });
+  const room = await create();
+  const a = await client(base, room, 'Ada'), b = await client(base, room, 'Bo');
+  a.send({ type: 'add', url: '  never gonna  ' });
+  assert.deepEqual(await a.until(m => m.type === 'results'), { type: 'results', q: 'never gonna', songs });
+  a.send({ type: 'add', url: 'Bohemian123' }); // as long as a video id, but still words
+  await a.until(m => m.type === 'results' && m.q === 'Bohemian123');
+  assert.deepEqual(asked, ['never gonna', 'Bohemian123']);
+  a.send({ type: 'add', url: URL1 });
+  await b.until(m => m.type === 'state' && m.current);
+  assert.ok(!b.seen.some(m => m.type === 'results'));
+  assert.equal(b.seen.filter(m => m.type === 'state' && m.queue.length).length, 0);
+});
+
+test('a failed or empty search is explained', async t => {
+  const { base, create } = await start(t, { searchSongs: async () => ({ error: 'Nope' }) });
+  const a = await client(base, await create(), 'Ada');
+  a.send({ type: 'add', url: 'some song' });
+  await a.until(m => m.type === 'notice' && m.text === 'Nope');
+  a.send({ type: 'add', url: 'https://example.com/x' });
+  await a.until(m => m.type === 'notice' && /doesn't look like/.test(m.text));
+});
+
+test('a song picked from the results keeps its title without another lookup', async t => {
+  const { base, create } = await start(t, {
+    searchSongs: async () => ({ songs: [{ videoId: 'dQw4w9WgXcQ', title: 'Real title', channel: 'C', length: 9 }] }),
+    lookup: async () => { throw new Error('should not be needed'); },
+  });
+  const a = await client(base, await create(), 'Ada');
+  a.send({ type: 'add', url: 'real title' });
+  await a.until(m => m.type === 'results');
+  await new Promise(r => setTimeout(r, 20));
+  a.send({ type: 'add', url: URL1 });
+  assert.equal((await a.until(m => m.type === 'state' && m.current)).current.title, 'Real title');
+});

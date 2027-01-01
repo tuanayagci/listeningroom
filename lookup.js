@@ -71,6 +71,9 @@ export function pickVideo(track, videos) {
 const NOT_ANSWERING = "YouTube search isn't answering, or today's searches are used up. Paste a YouTube link instead.";
 const MAX_PLAYLIST = 200;
 
+// Anything else typed in the box is a song to search for.
+export const looksLikeLink = text => /^(https?:\/\/|spotify:|[\w-]+(\.[\w-]+)+\/)\S+$/i.test(text.trim());
+
 // Only real playlist pages: a song link that happens to carry a list adds just that song.
 export function parsePlaylistId(text) {
   if (typeof text !== 'string') return null;
@@ -98,7 +101,7 @@ function remember(cache, key, value) {
 }
 
 export function createYouTube(apiKey, fetchFn = fetch) {
-  const tracks = new Map(), artists = new Map(); // searches are limited per day, so never repeat one
+  const tracks = new Map(), artists = new Map(), searches = new Map(); // searches are limited per day, so never repeat one
 
   const api = async (path, params) => {
     const res = await fetchRetry(fetchFn, `https://www.googleapis.com/youtube/v3/${path}?${new URLSearchParams(params)}`,
@@ -121,6 +124,18 @@ export function createYouTube(apiKey, fetchFn = fetch) {
       id: d.id, title: d.snippet.title, channel: d.snippet.channelTitle,
       length: seconds(d.contentDetails.duration), embeddable: d.status.embeddable !== false,
     }));
+  }
+
+  // What people see when they type a song name.
+  async function searchSongs(q) {
+    const key = plain(q).trim() || q;
+    if (searches.has(key)) return searches.get(key);
+    if (!apiKey) return { error: "Search isn't switched on yet. Paste a YouTube link instead." };
+    try {
+      const songs = (await search(q, 10)).filter(v => v.embeddable).slice(0, 8)
+        .map(v => ({ videoId: v.id, title: v.title, channel: v.channel, length: v.length }));
+      return songs.length ? remember(searches, key, { songs }) : { error: `Nothing found for "${q}".` };
+    } catch { return { error: NOT_ANSWERING }; }
   }
 
   async function lookupSpotify(id) {
@@ -178,7 +193,7 @@ export function createYouTube(apiKey, fetchFn = fetch) {
     return remember(artists, key, songs);
   }
 
-  return { lookupSpotify, lookupPlaylist, findMore };
+  return { searchSongs, lookupSpotify, lookupPlaylist, findMore };
 }
 
 export const createSpotifyLookup = (apiKey, fetchFn) => createYouTube(apiKey, fetchFn).lookupSpotify;
