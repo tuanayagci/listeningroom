@@ -62,6 +62,8 @@ function connect() {
     if (m.type === 'state') { state = m; lastSeek = 0; render(); tick(); remember(); }
     else if (m.type === 'welcome') {
       me = m.you;
+      $('chat').replaceChildren();
+      for (const message of m.chat ?? []) showMessage(message);
       const saved = m.fresh && whatToRestore(savedRooms()[roomId], Date.now());
       if (m.fresh) loadedId = null;
       if (saved) {
@@ -72,6 +74,7 @@ function connect() {
       joined = true;
       if (waitingSong) { send({ type: 'add', url: waitingSong }); waitingSong = null; }
     }
+    else if (m.type === 'chat') showMessage(m.message);
     else if (m.type === 'notice') notice(m.text);
     else if (m.type === 'pong') {
       samples = [...samples, { sent: m.t, received: Date.now(), server: m.now }].slice(-8);
@@ -228,6 +231,24 @@ function render() {
     return li;
   }));
 }
+
+function showMessage({ name: from, text, at }) {
+  const box = $('chat'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const p = document.createElement('p'), who = document.createElement('strong'), when = document.createElement('time');
+  who.textContent = `${faceFor(from)} ${from}`;
+  when.textContent = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  p.append(who, ' ', when, document.createElement('br'), text);
+  box.append(p);
+  while (box.childElementCount > 200) box.firstChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight; // don't yank someone who is reading back
+}
+$('chat-form').onsubmit = e => {
+  e.preventDefault();
+  if (!joined) return; // keep the text until we're connected
+  send({ type: 'chat', text: $('chat-text').value });
+  $('chat-text').value = '';
+  $('chat').scrollTop = $('chat').scrollHeight;
+};
 
 $('toggle').onclick = () => send({ type: state.playing ? 'pause' : 'play' });
 $('skip').onclick = () => { if (state.current) send({ type: 'skip', id: state.current.id }); };

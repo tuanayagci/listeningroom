@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, parseVideoId } from './room.js';
+import { createSpotifyLookup, lookupVideo, parseSpotifyId } from './lookup.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'],
@@ -17,24 +18,10 @@ const AWAY_MS = 60_000; // an empty room pauses, unless someone is back within t
 const MAX_QUEUE = 200;
 const MESSAGES_PER_10S = 100;
 
-// Title from YouTube's public oEmbed endpoint. Dropped connections are common enough to retry;
-// if YouTube still can't be reached, the id stands in for the title.
-export async function lookupVideo(videoId, fetchFn = fetch) {
-  const target = encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await fetchFn(`https://www.youtube.com/oembed?format=json&url=${target}`,
-        { signal: AbortSignal.timeout(3000) });
-      if (res.status === 400 || res.status === 404) return { error: "YouTube couldn't find that video." };
-      if (res.status === 401 || res.status === 403) return { error: "That video can't be played outside YouTube. Try another upload of the song." };
-      if (res.ok) return { title: String((await res.json()).title) };
-      break;
-    } catch { /* try again */ }
-  }
-  return { title: `YouTube video ${videoId}` };
-}
-
-export function createApp({ lookup = lookupVideo, maxPeople = 12, maxRooms = 1000, clock = Date.now } = {}) {
+export function createApp({
+  lookup = lookupVideo, lookupSpotify = createSpotifyLookup(process.env.YOUTUBE_API_KEY),
+  maxPeople = 12, maxRooms = 1000, clock = Date.now,
+} = {}) {
   const rooms = new Map();   // id -> { room, sockets, emptyAt }
 
   // Every valid link is a room, made the first time someone walks in.
@@ -92,12 +79,15 @@ export function createApp({ lookup = lookupVideo, maxPeople = 12, maxRooms = 100
     const broadcast = () => toAll({ type: 'state', ...room.snapshot() });
 
     async function add(url) {
-      const videoId = parseVideoId(url);
-      if (!videoId) return notice("That doesn't look like a YouTube link to a single video.");
-      const found = await lookup(videoId);
+      const spotifyId = parseSpotifyId(url);
+      const videoId = spotifyId ? null : parseVideoId(url);
+      if (!spotifyId && !videoId) return notice("That doesn't look like a YouTube link or a Spotify link to a single song.");
+      if (spotifyId) notice('Finding that song on YouTube…');
+      const found = spotifyId ? await lookupSpotify(spotifyId) : { videoId, ...await lookup(videoId) };
       if (found.error) return notice(found.error);
       if (room.queue.length >= MAX_QUEUE) return notice('The queue is full.');
-      room.add(videoId, found.title, clock());
+      room.add(found.videoId, found.title, clock());
+      if (spotifyId) notice('Found it.');
       broadcast();
     }
 
@@ -118,7 +108,7 @@ export function createApp({ lookup = lookupVideo, maxPeople = 12, maxRooms = 100
         room.name ??= String(m.roomName ?? '').trim().slice(0, 40) || null;
         sockets.add(ws);
         room.join(me, m.name);
-        send({ type: 'welcome', you: me, fresh: !room.used });
+        send({ type: 'welcome', you: me, fresh: !room.used, chat: room.chat });
         return broadcast();
       }
       if (!joined) return;
@@ -128,6 +118,11 @@ export function createApp({ lookup = lookupVideo, maxPeople = 12, maxRooms = 100
           adding = true;
           try { await add(m.url); } finally { adding = false; }
           return;
+        case 'chat': {
+          const message = room.say(me, m.text, now);
+          if (message) toAll({ type: 'chat', message });
+          return;
+        }
         case 'restore': if (!room.restore(m, now)) return; break;
         case 'remove': room.remove(m.id); break;
         case 'play': room.play(now); break;

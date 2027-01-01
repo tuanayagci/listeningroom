@@ -198,3 +198,28 @@ test('a full room turns people away', async t => {
   const b = await client(base, room, 'Bo');
   await b.until(m => m.type === 'full');
 });
+
+test('chat reaches everyone, and latecomers see what was said', async t => {
+  const { base, create } = await start(t);
+  const room = await create();
+  const a = await client(base, room, 'Ada'), b = await client(base, room, 'Bo');
+  await a.until(m => m.type === 'state' && m.members.length === 2);
+  a.send({ type: 'chat', text: 'hello' });
+  const got = await b.until(m => m.type === 'chat');
+  assert.deepEqual([got.message.name, got.message.text], ['Ada', 'hello']);
+  await a.until(m => m.type === 'chat');
+  const c = await client(base, room, 'Cy');
+  assert.deepEqual((await c.until(m => m.type === 'welcome')).chat.map(m => m.text), ['hello']);
+});
+
+test('a Spotify link adds the matching video for everyone', async t => {
+  const { base, create } = await start(t, { lookupSpotify: async id => ({ videoId: 'bbbbbbbbbbb', title: 'Match ' + id.slice(0, 4) }) });
+  const room = await create();
+  const a = await client(base, room, 'Ada'), b = await client(base, room, 'Bo');
+  await b.until(m => m.type === 'welcome');
+  a.send({ type: 'add', url: 'https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8' });
+  const s = await b.until(m => m.type === 'state' && m.current);
+  assert.deepEqual([s.current.videoId, s.current.title], ['bbbbbbbbbbb', 'Match 4PTG']);
+  a.send({ type: 'add', url: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M' });
+  await a.until(m => m.type === 'notice' && /single song/.test(m.text));
+});

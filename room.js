@@ -23,6 +23,7 @@ export class Room {
     this.name = null;
     this.used = false;   // has this room ever held a song?
     this.members = new Map();
+    this.chat = [];      // the last 100 messages
     this.queue = [];
     this.current = null;
     this.playing = false;
@@ -34,6 +35,14 @@ export class Room {
   join(memberId, name) {
     const clean = String(name ?? '').trim().slice(0, 30) || 'Guest';
     this.members.set(memberId, clean);
+  }
+
+  say(memberId, text, now) {
+    const clean = typeof text === 'string' ? text.trim().slice(0, 500) : '';
+    if (!clean) return null;
+    const message = { name: this.members.get(memberId), text: clean, at: now };
+    this.chat = [...this.chat, message].slice(-100);
+    return message;
   }
 
   leave(memberId) { this.members.delete(memberId); }

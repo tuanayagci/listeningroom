@@ -87,3 +87,16 @@ test('restore ignores rubbish and never overwrites a used room', () => {
   assert.deepEqual([r.current.title, r.queue.length, r.position], ['5', 0, 0]);
   assert.equal(r.restore({ current: { videoId: ID, title: 'x' }, queue: [] }, 0), false);
 });
+
+test('chat is cleaned, kept in order and capped', () => {
+  const r = new Room('a');
+  r.join('1', 'Ada');
+  assert.equal(r.say('1', '   ', 5), null);
+  assert.equal(r.say('1', 42, 5), null);
+  const m = r.say('1', '  hi <b>there</b>  ', 5);
+  assert.deepEqual([m.name, m.text, m.at], ['Ada', 'hi <b>there</b>', 5]);
+  assert.equal(r.say('1', 'x'.repeat(900), 6).text.length, 500);
+  for (let i = 0; i < 150; i++) r.say('1', 'n' + i, i);
+  assert.equal(r.chat.length, 100);
+  assert.equal(r.chat.at(-1).text, 'n149');
+});

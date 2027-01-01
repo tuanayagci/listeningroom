@@ -54,7 +54,7 @@
     <section id="stage" aria-label="Now playing">
       <div id="screen">
         <div id="player"></div>
-        <p id="idle">It's quiet in here. Paste a YouTube link below to put something on.</p>
+        <p id="idle">It's quiet in here. Paste a YouTube or Spotify link below to put something on.</p>
       </div>
       <h2 id="title"></h2>
       <p id="hint" role="status" hidden>Your browser is holding the sound back. Click the video once to start it.</p>
@@ -69,7 +69,7 @@
         <label id="volume-label">Your volume <input id="volume" type="range" min="0" max="100" value="70"></label>
       </div>
       <form id="add-form" class="row">
-        <input id="url" aria-label="YouTube link" placeholder="Paste a YouTube link" autocomplete="off" required>
+        <input id="url" aria-label="YouTube or Spotify link" placeholder="YouTube or Spotify link" autocomplete="off" required>
         <button>Add it</button>
       </form>
       <p id="notice" role="status"></p>
@@ -81,6 +81,12 @@
       <h2>Up next</h2>
       <ol id="queue"></ol>
       <p id="queue-empty">Nothing yet. Your pick!</p>
+      <h2>Chat</h2>
+      <div id="chat" role="log" aria-label="Chat messages" tabindex="0"></div>
+      <form id="chat-form" class="row">
+        <input id="chat-text" aria-label="Message" placeholder="Say something" maxlength="500" autocomplete="off" required>
+        <button>Send</button>
+      </form>
     </aside>
   </div>
   <script type="module" src="/app.js"></script>
