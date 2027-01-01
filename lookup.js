@@ -81,7 +81,8 @@ export function parsePlaylistId(text) {
 
 const withoutBrackets = s => s.replace(/[([{].*?[)\]}]/g, ' ').replace(/\s+/g, ' ').trim();
 export const artistOf = title => withoutBrackets(title).split(/\s[-–—|]\s/)[0].trim() || title;
-const songOf = title => plain(withoutBrackets(title).split(/\s[-–—|]\s/).slice(1).join(' ') || withoutBrackets(title));
+// Just the song's name, so different uploads of it compare equal: "Queen - X - Remastered 2011" -> " x "
+export const songOf = title => plain(withoutBrackets(title).split(/\s[-–—|]\s/)[1] ?? withoutBrackets(title));
 
 function remember(cache, key, value) {
   if (cache.size >= 1000) cache.delete(cache.keys().next().value);
@@ -96,8 +97,9 @@ export function createYouTube(apiKey, fetchFn = fetch) {
     const res = await fetchRetry(fetchFn, `https://www.googleapis.com/youtube/v3/${path}?${new URLSearchParams(params)}`,
       { headers: { 'x-goog-api-key': apiKey } });
     if (!res.ok) {
-      console.error(`YouTube ${path} failed: ${res.status}`);
-      throw Object.assign(new Error(`YouTube ${res.status}`), { status: res.status });
+      const reason = (await res.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '';
+      console.error(`YouTube ${path} failed: ${res.status} ${reason}`);
+      throw Object.assign(new Error(`YouTube ${res.status}`), { status: res.status, reason });
     }
     return res.json();
   };
@@ -149,7 +151,7 @@ export function createYouTube(apiKey, fetchFn = fetch) {
       const { items: [list] = [] } = await api('playlists', { part: 'snippet', id });
       return { title: list?.snippet.title ?? 'the playlist', songs: songs.slice(0, MAX_PLAYLIST + 1) };
     } catch (e) {
-      return { error: e.status === 404 ? "That playlist is private or doesn't exist. Set it to Unlisted or Public and try again." : NOT_ANSWERING };
+      return { error: e.status === 404 || e.status === 400 || e.reason === 'playlistItemsNotAccessible' ? "That playlist is private or doesn't exist. Set it to Unlisted or Public and try again." : NOT_ANSWERING };
     }
   }
 

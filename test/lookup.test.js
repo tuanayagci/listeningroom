@@ -138,3 +138,11 @@ test('the artist is read from the title', () => {
   assert.equal(artistOf('Rick Astley - Never Gonna Give You Up (Official Video)'), 'Rick Astley');
   assert.equal(artistOf('Nothing Else Matters [Official]'), 'Nothing Else Matters');
 });
+
+test('bad or private playlists are not blamed on the search limit', async () => {
+  const web = (status, reason) => async () => Response.json({ error: { errors: [{ reason }] } }, { status });
+  const ask = async (...a) => (await createYouTube('KEY', web(...a)).lookupPlaylist('PLx')).error;
+  assert.match(await ask(400, 'invalidValue'), /private/);
+  assert.match(await ask(403, 'playlistItemsNotAccessible'), /private/);
+  assert.match(await ask(403, 'quotaExceeded'), /answering/);
+});

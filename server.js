@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, parseVideoId } from './room.js';
-import { artistOf, createYouTube, lookupVideo, parsePlaylistId, parseSpotifyId } from './lookup.js';
+import { artistOf, createYouTube, lookupVideo, parsePlaylistId, parseSpotifyId, songOf } from './lookup.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'],
@@ -54,13 +54,13 @@ export function createApp({
     if (entry.picking || !wanted()) return;
     entry.picking = true;
     try {
-      const played = new Set(room.history.map(s => s.videoId));
+      const played = new Set(room.history.flatMap(s => [s.videoId, songOf(s.title)]));
       const artists = [...new Set(room.history.filter(s => !s.auto).reverse().map(s => artistOf(s.title)))].slice(0, 8);
       let pick = null;
       for (let i = 0; i < Math.min(3, artists.length) && !pick && Date.now() > entry.pausePicksUntil; i++) {
         try {
           const songs = await findMore(artists[entry.turn++ % artists.length]);
-          pick = songs.find(s => !played.has(s.videoId) && !room.unwanted.has(s.videoId));
+          pick = songs.find(s => !played.has(s.videoId) && !played.has(songOf(s.title)) && !room.unwanted.has(s.videoId));
         } catch { entry.pausePicksUntil = Date.now() + 10 * 60_000; } // out of searches: leave it a while
       }
       pick ??= room.history.find(s => s.videoId !== room.current?.videoId && !room.unwanted.has(s.videoId));

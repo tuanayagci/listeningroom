@@ -262,3 +262,13 @@ test('with nothing new to find, the room replays its own songs but never a broke
   const s = await a.until(m => m.type === 'state' && m.current?.videoId === 'ccccccccccc' && m.queue.length);
   assert.deepEqual(s.queue.map(q => q.videoId), ['bbbbbbbbbbb']);
 });
+
+test('automatic picks skip other videos of a song that already played', async t => {
+  const { base, create } = await start(t, {
+    lookup: async () => ({ title: 'The Killers - Mr. Brightside - Remastered 2011' }),
+    findMore: async () => [{ videoId: 'bbbbbbbbbbb', title: 'The Killers - Mr. Brightside (Official Music Video)' }, { videoId: 'ccccccccccc', title: 'The Killers - Human' }],
+  });
+  const a = await client(base, await create(), 'Ada');
+  a.send({ type: 'add', url: URL1 });
+  assert.equal((await a.until(m => m.type === 'state' && m.queue.length)).queue[0].title, 'The Killers - Human');
+});
