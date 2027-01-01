@@ -66,44 +66,110 @@ export function pickVideo(track, videos) {
     .sort((a, b) => a.s - b.s)[0]?.v ?? null;
 }
 
-export function createSpotifyLookup(apiKey, fetchFn = fetch) {
-  const known = new Map(); // searches are limited per day, so never repeat one
+// ---------- YouTube search and playlists (need an API key) ----------
+
+const NOT_ANSWERING = "YouTube search isn't answering, or today's searches are used up. Paste a YouTube link instead.";
+const MAX_PLAYLIST = 200;
+
+// Only real playlist pages: a song link that happens to carry a list adds just that song.
+export function parsePlaylistId(text) {
+  if (typeof text !== 'string') return null;
+  const m = text.trim().match(/^(?:https?:\/\/)?(?:www\.|m\.|music\.)?youtube\.com\/playlist\?(.*)$/i);
+  const id = m && new URLSearchParams(m[1]).get('list');
+  return /^[\w-]{10,64}$/.test(id ?? '') ? id : null;
+}
+
+const withoutBrackets = s => s.replace(/[([{].*?[)\]}]/g, ' ').replace(/\s+/g, ' ').trim();
+export const artistOf = title => withoutBrackets(title).split(/\s[-–—|]\s/)[0].trim() || title;
+const songOf = title => plain(withoutBrackets(title).split(/\s[-–—|]\s/).slice(1).join(' ') || withoutBrackets(title));
+
+function remember(cache, key, value) {
+  if (cache.size >= 1000) cache.delete(cache.keys().next().value);
+  cache.set(key, value);
+  return value;
+}
+
+export function createYouTube(apiKey, fetchFn = fetch) {
+  const tracks = new Map(), artists = new Map(); // searches are limited per day, so never repeat one
+
   const api = async (path, params) => {
     const res = await fetchRetry(fetchFn, `https://www.googleapis.com/youtube/v3/${path}?${new URLSearchParams(params)}`,
       { headers: { 'x-goog-api-key': apiKey } });
-    if (!res.ok) { console.error(`YouTube ${path} failed: ${res.status}`); throw new Error(`YouTube ${res.status}`); }
-    return (await res.json()).items ?? [];
+    if (!res.ok) {
+      console.error(`YouTube ${path} failed: ${res.status}`);
+      throw Object.assign(new Error(`YouTube ${res.status}`), { status: res.status });
+    }
+    return res.json();
   };
 
-  return async function lookupSpotify(id) {
-    if (known.has(id)) return known.get(id);
-    if (!apiKey) return { error: "Spotify links aren't switched on yet. Paste a YouTube link instead." };
+  // Search, then fetch lengths and embedding permission. Best hit first.
+  async function search(q, maxResults) {
+    const { items: hits = [] } = await api('search', { part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults, q });
+    const ids = hits.map(h => h.id?.videoId).filter(Boolean);
+    if (!ids.length) return [];
+    const { items = [] } = await api('videos', { part: 'snippet,contentDetails,status', id: ids.join(',') });
+    return items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).map(d => ({
+      id: d.id, title: d.snippet.title, channel: d.snippet.channelTitle,
+      length: seconds(d.contentDetails.duration), embeddable: d.status.embeddable !== false,
+    }));
+  }
 
+  async function lookupSpotify(id) {
+    if (tracks.has(id)) return tracks.get(id);
+    if (!apiKey) return { error: "Spotify links aren't switched on yet. Paste a YouTube link instead." };
     let track = null;
     try {
       const res = await fetchRetry(fetchFn, `https://open.spotify.com/track/${id}`);
       if (res.ok) track = readTrack(await res.text());
     } catch { /* reported below */ }
     if (!track) return { error: "Couldn't read that song from Spotify. Check the link, or paste a YouTube link instead." };
-
     let match;
-    try {
-      const hits = await api('search', { part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '10', q: `${track.artist} ${track.title}` });
-      const ids = hits.map(h => h.id?.videoId).filter(Boolean);
-      const details = ids.length ? await api('videos', { part: 'snippet,contentDetails,status', id: ids.join(',') }) : [];
-      details.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); // best search hit first
-      match = pickVideo(track, details.map(d => ({
-        id: d.id, title: d.snippet.title, channel: d.snippet.channelTitle,
-        length: seconds(d.contentDetails.duration), embeddable: d.status.embeddable !== false,
-      })));
-    } catch {
-      return { error: "YouTube search isn't answering, or today's searches are used up. Paste a YouTube link instead." };
-    }
+    try { match = pickVideo(track, await search(`${track.artist} ${track.title}`, 10)); } catch { return { error: NOT_ANSWERING }; }
     if (!match) return { error: `Couldn't find "${track.title}" on YouTube.` };
+    return remember(tracks, id, { videoId: match.id, title: `${track.artist} - ${track.title}` });
+  }
 
-    const found = { videoId: match.id, title: `${track.artist} - ${track.title}` };
-    if (known.size >= 1000) known.delete(known.keys().next().value);
-    known.set(id, found);
-    return found;
-  };
+  async function lookupPlaylist(id) {
+    if (!apiKey) return { error: "Playlists aren't switched on yet. Paste a link to a single song instead." };
+    if (id.startsWith('RD')) return { error: "YouTube's automatic mixes can't be added. Try a normal playlist." };
+    try {
+      const songs = [];
+      let pageToken = '';
+      do {
+        const page = await api('playlistItems', { part: 'snippet', maxResults: 50, playlistId: id, ...(pageToken && { pageToken }) });
+        const found = (page.items ?? []).map(i => ({ videoId: i.snippet.resourceId.videoId, title: i.snippet.title }));
+        if (found.length) {
+          const { items = [] } = await api('videos', { part: 'status', id: found.map(s => s.videoId).join(',') });
+          const playable = new Set(items.filter(v => v.status.embeddable !== false).map(v => v.id));
+          songs.push(...found.filter(s => playable.has(s.videoId))); // drops private and deleted ones too
+        }
+        pageToken = page.nextPageToken;
+      } while (pageToken && songs.length < MAX_PLAYLIST);
+      if (!songs.length) return { error: 'Nothing in that playlist can be played here.' };
+      const { items: [list] = [] } = await api('playlists', { part: 'snippet', id });
+      return { title: list?.snippet.title ?? 'the playlist', songs: songs.slice(0, MAX_PLAYLIST + 1) };
+    } catch (e) {
+      return { error: e.status === 404 ? "That playlist is private or doesn't exist. Set it to Unlisted or Public and try again." : NOT_ANSWERING };
+    }
+  }
+
+  // Song-length videos by an artist: no live versions, covers or repeats. [] if there's nothing.
+  async function findMore(artist) {
+    const key = plain(artist);
+    if (artists.has(key)) return artists.get(key);
+    if (!apiKey) return [];
+    const seen = new Set();
+    const songs = (await search(`${artist} official audio`, 25)).filter(v => {
+      const title = plain(v.title), song = songOf(v.title);
+      if (!v.embeddable || v.length < 90 || v.length > 600 || seen.has(song)) return false;
+      if (OTHER_VERSIONS.some(w => title.includes(` ${w} `))) return false;
+      seen.add(song);
+      return true;
+    }).map(v => ({ videoId: v.id, title: v.title }));
+    return remember(artists, key, songs);
+  }
+
+  return { lookupSpotify, lookupPlaylist, findMore };
 }
+
+export const createSpotifyLookup = (apiKey, fetchFn) => createYouTube(apiKey, fetchFn).lookupSpotify;

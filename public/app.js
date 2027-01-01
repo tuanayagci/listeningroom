@@ -31,8 +31,8 @@ const roomTitle = () => state?.name || savedRooms()[roomId]?.name || nameFromId(
 let restoring = false; // our saved songs are on their way to the server; don't overwrite them yet
 function remember() {
   if (!state || gone || (restoring && !state.current)) return;
-  const { name, current, queue, playing } = state, now = Date.now();
-  saveRoom(roomId, { name: name || roomTitle(), current, queue, playing, position: targetPosition(state, now, offset), savedAt: now });
+  const { name, current, queue, playing, autoplay } = state, now = Date.now();
+  saveRoom(roomId, { name: name || roomTitle(), current, queue, playing, autoplay, position: targetPosition(state, now, offset), savedAt: now });
 }
 setInterval(() => { if (ws?.readyState === WebSocket.OPEN) remember(); }, 5000);
 
@@ -220,10 +220,17 @@ function render() {
     li.append(face, m.id === me ? `${m.name} (you)` : m.name);
     return li;
   }));
+  $('clear').hidden = queue.length < 2;
+  $('autoplay').checked = state.autoplay;
   $('queue-empty').hidden = queue.length > 0;
   $('queue').replaceChildren(...queue.map(s => {
     const li = document.createElement('li'), t = document.createElement('span'), b = document.createElement('button');
     t.textContent = s.title;
+    if (s.auto) {
+      const why = document.createElement('small');
+      why.textContent = 'Picked for you';
+      t.append(why);
+    }
     b.textContent = 'Remove';
     b.setAttribute('aria-label', `Remove ${s.title}`);
     b.onclick = () => send({ type: 'remove', id: s.id });
@@ -250,6 +257,8 @@ $('chat-form').onsubmit = e => {
   $('chat').scrollTop = $('chat').scrollHeight;
 };
 
+$('autoplay').onchange = () => send({ type: 'autoplay', on: $('autoplay').checked });
+$('clear').onclick = () => { if (confirm('Clear every song waiting in the queue, for everyone?')) send({ type: 'clear' }); };
 $('toggle').onclick = () => send({ type: state.playing ? 'pause' : 'play' });
 $('skip').onclick = () => { if (state.current) send({ type: 'skip', id: state.current.id }); };
 $('seek').oninput = () => { dragging = true; fillSlider($('seek')); $('elapsed').textContent = clock(+$('seek').value); };

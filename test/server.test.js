@@ -223,3 +223,42 @@ test('a Spotify link adds the matching video for everyone', async t => {
   a.send({ type: 'add', url: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M' });
   await a.until(m => m.type === 'notice' && /single song/.test(m.text));
 });
+
+test('a playlist link fills the queue and says so', async t => {
+  const songs = Array.from({ length: 250 }, (_, i) => ({ videoId: String(i).padStart(11, 'a'), title: 'S' + i }));
+  const { base, create } = await start(t, { lookupPlaylist: async () => ({ title: 'Doom', songs }) });
+  const a = await client(base, await create(), 'Ada');
+  a.send({ type: 'add', url: 'https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf' });
+  const s = await a.until(m => m.type === 'state' && m.current);
+  assert.deepEqual([s.current.title, s.queue[0].title, s.queue.length], ['S0', 'S1', 200]);
+  assert.match((await a.until(m => m.type === 'notice' && /Doom/.test(m.text))).text, /201 songs/);
+  a.send({ type: 'clear' });
+  await a.until(m => m.type === 'state' && m.current && !m.queue.some(q => !q.auto));
+});
+
+test('music keeps going by itself, unless switched off', async t => {
+  const asked = [];
+  const { base, create } = await start(t, {
+    lookup: async () => ({ title: 'Band - One' }),
+    findMore: async artist => { asked.push(artist); return [{ videoId: 'dQw4w9WgXcQ', title: 'Band - One' }, { videoId: 'bbbbbbbbbbb', title: 'Band - Two' }]; },
+  });
+  const a = await client(base, await create(), 'Ada');
+  a.send({ type: 'add', url: URL1 });
+  const s = await a.until(m => m.type === 'state' && m.queue.length);
+  assert.deepEqual([asked[0], s.queue[0].title, s.queue[0].auto], ['Band', 'Band - Two', true]);
+  a.send({ type: 'autoplay', on: false });
+  await a.until(m => m.type === 'state' && m.current && !m.autoplay && m.queue.length === 0);
+});
+
+test('with nothing new to find, the room replays its own songs but never a broken one', async t => {
+  const { base, create } = await start(t, { findMore: async () => [] });
+  const a = await client(base, await create(), 'Ada');
+  for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
+    a.send({ type: 'add', url: 'https://youtu.be/' + id });
+    const s = await a.until(m => m.type === 'state' && (m.current?.videoId === id || m.queue.some(q => q.videoId === id)));
+    if (s.current.videoId !== id) { a.send({ type: id[0] === 'c' ? 'skip' : 'unplayable', id: s.current.id }); await a.until(m => m.type === 'state' && m.current?.videoId === id); }
+  }
+  // a was unplayable, b and c played: with c on, b comes round again
+  const s = await a.until(m => m.type === 'state' && m.current?.videoId === 'ccccccccccc' && m.queue.length);
+  assert.deepEqual(s.queue.map(q => q.videoId), ['bbbbbbbbbbb']);
+});

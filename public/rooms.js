@@ -21,7 +21,7 @@ export function whatToRestore(saved, now) {
   const away = now - (saved.savedAt ?? 0);
   const playing = !!saved.playing && away < 60_000;
   const position = (saved.position ?? 0) + (playing ? away / 1000 : 0);
-  return { current: saved.current, queue: saved.queue ?? [], position, playing };
+  return { current: saved.current, queue: saved.queue ?? [], autoplay: saved.autoplay, position, playing };
 }
 
 const FACES = ['🦇', '🐺', '🐍', '🦂', '🐗', '🦉', '💀', '👹', '🐉', '🐏', '🕷️', '🔥'];

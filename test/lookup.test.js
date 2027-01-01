@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup } from '../lookup.js';
+import { lookupVideo, parseSpotifyId, readTrack, pickVideo, seconds, createSpotifyLookup, createYouTube, parsePlaylistId, artistOf } from '../lookup.js';
 
 function fakeFetch(...steps) {
   let calls = 0;
@@ -91,4 +91,50 @@ test('Spotify problems give a clear message', async () => {
   assert.match((await createSpotifyLookup('KEY', fakeWeb({ searchStatus: 403 }))(SID)).error, /YouTube link/);
   assert.match((await createSpotifyLookup('KEY', fakeWeb({ items: 0 }))(SID)).error, /find/);
   assert.match((await createSpotifyLookup('KEY', async () => { throw drop; })(SID)).error, /Spotify/);
+});
+
+test('playlist links are told apart from song links', () => {
+  const L = 'PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf';
+  assert.equal(parsePlaylistId(`https://www.youtube.com/playlist?list=${L}`), L);
+  assert.equal(parsePlaylistId(`https://music.youtube.com/playlist?list=${L}&si=x`), L);
+  for (const u of [`https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=${L}`, `https://evil.com/playlist?list=${L}`, 'x', null])
+    assert.equal(parsePlaylistId(u), null, String(u));
+});
+
+test('a playlist becomes songs, across pages, without the unplayable ones', async () => {
+  const item = (videoId, title) => ({ snippet: { title, resourceId: { videoId } } });
+  const web = async url => {
+    const u = new URL(url), p = u.pathname.split('/').pop();
+    if (p === 'playlists') return Response.json({ items: [{ snippet: { title: 'Doom' } }] });
+    if (p === 'playlistItems') return Response.json(u.searchParams.get('pageToken')
+      ? { items: [item('ccccccccccc', 'C')] }
+      : { items: [item('aaaaaaaaaaa', 'A'), item('bbbbbbbbbbb', 'B'), item('ddddddddddd', 'Private video')], nextPageToken: 'n' });
+    return Response.json({ items: u.searchParams.get('id').split(',').filter(id => id[0] !== 'd').map(id => ({ id, status: { embeddable: id[0] !== 'b' } })) });
+  };
+  assert.deepEqual(await createYouTube('KEY', web).lookupPlaylist('PLx'), { title: 'Doom', songs: [{ videoId: 'aaaaaaaaaaa', title: 'A' }, { videoId: 'ccccccccccc', title: 'C' }] });
+});
+
+test('playlist problems give a clear message', async () => {
+  const status = s => async () => Response.json({}, { status: s });
+  assert.match((await createYouTube('', status(200)).lookupPlaylist('PLx')).error, /switched on/);
+  assert.match((await createYouTube('KEY', status(404)).lookupPlaylist('PLx')).error, /private/);
+  assert.match((await createYouTube('KEY', status(403)).lookupPlaylist('PLx')).error, /answering/);
+  assert.match((await createYouTube('KEY', status(200)).lookupPlaylist('RDdQw4w9WgXcQ')).error, /mix/);
+});
+
+test('more songs by an artist: real songs only, no repeats, one search', async () => {
+  let searches = 0;
+  const v = (id, title, duration) => ({ id, snippet: { title, channelTitle: 'Band' }, contentDetails: { duration }, status: { embeddable: true } });
+  const all = [v('a', 'Band - One (Official Video)', 'PT4M'), v('b', 'Band - One [Lyrics]', 'PT4M'), v('c', 'Band - Two (Live)', 'PT4M'), v('d', 'Band full album', 'PT50M'), v('e', 'Band - Three', 'PT3M')];
+  const web = async url => url.includes('/search?') ? (searches++, Response.json({ items: all.map(x => ({ id: { videoId: x.id } })) })) : Response.json({ items: all });
+  const { findMore } = createYouTube('KEY', web);
+  assert.deepEqual((await findMore('Band')).map(s => s.videoId), ['a', 'e']);
+  await findMore('band');
+  assert.equal(searches, 1);
+  assert.deepEqual(await createYouTube('', web).findMore('Band'), []);
+});
+
+test('the artist is read from the title', () => {
+  assert.equal(artistOf('Rick Astley - Never Gonna Give You Up (Official Video)'), 'Rick Astley');
+  assert.equal(artistOf('Nothing Else Matters [Official]'), 'Nothing Else Matters');
 });

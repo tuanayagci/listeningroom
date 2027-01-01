@@ -69,7 +69,7 @@
         <label id="volume-label">Your volume <input id="volume" type="range" min="0" max="100" value="70"></label>
       </div>
       <form id="add-form" class="row">
-        <input id="url" aria-label="YouTube or Spotify link" placeholder="YouTube or Spotify link" autocomplete="off" required>
+        <input id="url" aria-label="YouTube song, YouTube playlist or Spotify song link" placeholder="Song or playlist link" autocomplete="off" required>
         <button>Add it</button>
       </form>
       <p id="notice" role="status"></p>
@@ -78,7 +78,11 @@
     <aside>
       <h2>Who's here</h2>
       <ul id="members"></ul>
-      <h2>Up next</h2>
+      <div id="queue-head">
+        <h2>Up next</h2>
+        <button id="clear" class="quiet" hidden>Clear all</button>
+      </div>
+      <label id="autoplay-label"><input id="autoplay" type="checkbox"> Keep the music going</label>
       <ol id="queue"></ol>
       <p id="queue-empty">Nothing yet. Your pick!</p>
       <h2>Chat</h2>

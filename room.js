@@ -26,6 +26,9 @@ export class Room {
     this.chat = [];      // the last 100 messages
     this.queue = [];
     this.current = null;
+    this.autoplay = true;      // pick songs when the queue runs out
+    this.history = [];         // songs that have played, oldest first
+    this.unwanted = new Set(); // videos automatic picks must avoid
     this.playing = false;
     this.position = 0;   // where the song was at `updatedAt`
     this.updatedAt = 0;
@@ -59,23 +62,31 @@ export class Room {
 
   #advance(now) {
     this.current = this.queue.shift() ?? null;
+    if (this.current) {
+      const { videoId, title, auto } = this.current;
+      this.history = [...this.history.filter(s => s.videoId !== videoId), { videoId, title, auto }].slice(-200);
+    }
     this.#set(this.current !== null, 0, now);
   }
 
-  add(videoId, title, now) {
+  // Automatic picks (auto) always wait behind songs people chose.
+  add(videoId, title, now, auto = false) {
     this.used = true;
-    this.queue.push({ id: this.nextItem++, videoId, title });
+    const item = { id: this.nextItem++, videoId, title, ...(auto && { auto }) };
+    const firstAuto = this.queue.findIndex(s => s.auto);
+    if (auto || firstAuto < 0) this.queue.push(item); else this.queue.splice(firstAuto, 0, item);
     if (!this.current) this.#advance(now);
   }
 
   // Put back what a visitor's browser remembers, unless the room already has a life of its own.
-  restore({ current, queue, position, playing }, now) {
+  restore({ current, queue, position, playing, autoplay }, now) {
     if (this.used) return false;
+    if (autoplay === false) this.autoplay = false;
     const clean = s => /^[\w-]{11}$/.test(s?.videoId ?? '')
-      ? [{ videoId: s.videoId, title: String(s.title ?? s.videoId).slice(0, 200) }] : [];
+      ? [{ videoId: s.videoId, title: String(s.title ?? s.videoId).slice(0, 200), auto: s.auto === true }] : [];
     const first = clean(current);
     const songs = [...first, ...(Array.isArray(queue) ? queue : []).slice(0, 200).flatMap(clean)];
-    for (const s of songs) this.add(s.videoId, s.title, now);
+    for (const s of songs) this.add(s.videoId, s.title, now, s.auto);
     if (songs.length) {
       const at = first.length && Number.isFinite(position) ? Math.max(0, position) : 0;
       this.#set(playing === true, at, now);
@@ -83,7 +94,18 @@ export class Room {
     return true;
   }
 
-  remove(itemId) { this.queue = this.queue.filter(s => s.id !== itemId); }
+  remove(itemId) {
+    const item = this.queue.find(s => s.id === itemId);
+    if (item?.auto) this.unwanted.add(item.videoId);
+    this.queue = this.queue.filter(s => s !== item);
+  }
+
+  clear() { this.queue = []; }
+
+  setAutoplay(on) {
+    this.autoplay = on;
+    if (!on) this.queue = this.queue.filter(s => !s.auto);
+  }
 
   play(now) { if (this.current) this.#set(true, this.positionAt(now), now); }
   pause(now) { if (this.current) this.#set(false, this.positionAt(now), now); }
@@ -104,6 +126,7 @@ export class Room {
       name: this.name,
       current: this.current,
       playing: this.playing,
+      autoplay: this.autoplay,
       position: this.position,
       updatedAt: this.updatedAt,
       queue: this.queue,

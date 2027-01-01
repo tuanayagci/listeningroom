@@ -100,3 +100,28 @@ test('chat is cleaned, kept in order and capped', () => {
   assert.equal(r.chat.length, 100);
   assert.equal(r.chat.at(-1).text, 'n149');
 });
+
+test('songs people add go ahead of automatic ones', () => {
+  const r = new Room('a');
+  r.add(ID, 'one', 0);
+  r.add('autoautoaut', 'auto', 0, true);
+  r.add('bbbbbbbbbbb', 'two', 0);
+  assert.deepEqual(r.queue.map(s => s.title), ['two', 'auto']);
+  r.clear();
+  assert.deepEqual([r.queue.length, r.current.title], [0, 'one']);
+});
+
+test('the room remembers what played, and which automatic songs were turned down', () => {
+  const r = new Room('a');
+  r.add(ID, 'one', 0);
+  r.add('autoautoaut', 'auto', 0, true);
+  assert.deepEqual(r.history.map(s => s.videoId), [ID]);
+  r.remove(r.queue[0].id);
+  assert.equal(r.unwanted.has('autoautoaut'), true);
+});
+
+test('restore keeps the automatic setting and marks', () => {
+  const r = new Room('a');
+  r.restore({ current: { videoId: ID, title: 'x' }, queue: [{ videoId: 'autoautoaut', title: 'y', auto: true }], autoplay: false }, 0);
+  assert.deepEqual([r.autoplay, r.queue[0].auto], [false, true]);
+});

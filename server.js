@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, parseVideoId } from './room.js';
-import { createSpotifyLookup, lookupVideo, parseSpotifyId } from './lookup.js';
+import { artistOf, createYouTube, lookupVideo, parsePlaylistId, parseSpotifyId } from './lookup.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'],
@@ -18,8 +18,11 @@ const AWAY_MS = 60_000; // an empty room pauses, unless someone is back within t
 const MAX_QUEUE = 200;
 const MESSAGES_PER_10S = 100;
 
+const youtube = createYouTube(process.env.YOUTUBE_API_KEY);
+
 export function createApp({
-  lookup = lookupVideo, lookupSpotify = createSpotifyLookup(process.env.YOUTUBE_API_KEY),
+  lookup = lookupVideo, lookupSpotify = youtube.lookupSpotify,
+  lookupPlaylist = youtube.lookupPlaylist, findMore = youtube.findMore,
   maxPeople = 12, maxRooms = 1000, clock = Date.now,
 } = {}) {
   const rooms = new Map();   // id -> { room, sockets, emptyAt }
@@ -33,9 +36,36 @@ export function createApp({
       if (!empty.length) return null;
       rooms.delete(empty.reduce((a, b) => (b.emptyAt < a.emptyAt ? b : a)).room.id);
     }
-    entry = { room: new Room(id), sockets: new Set(), emptyAt: null };
+    entry = { room: new Room(id), sockets: new Set(), emptyAt: null, picking: false, turn: 0, pausePicksUntil: 0 };
     rooms.set(id, entry);
     return entry;
+  }
+
+  const tell = ({ room, sockets }) => {
+    const text = JSON.stringify({ type: 'state', ...room.snapshot() });
+    for (const s of sockets) if (s.readyState === s.OPEN) s.send(text);
+  };
+
+  // When the last song is on, line up another: first something new by the artists people
+  // have been choosing here, taking turns; failing that, the song that hasn't played for longest.
+  async function keepGoing(entry) {
+    const { room } = entry;
+    const wanted = () => room.autoplay && room.current && !room.queue.length;
+    if (entry.picking || !wanted()) return;
+    entry.picking = true;
+    try {
+      const played = new Set(room.history.map(s => s.videoId));
+      const artists = [...new Set(room.history.filter(s => !s.auto).reverse().map(s => artistOf(s.title)))].slice(0, 8);
+      let pick = null;
+      for (let i = 0; i < Math.min(3, artists.length) && !pick && Date.now() > entry.pausePicksUntil; i++) {
+        try {
+          const songs = await findMore(artists[entry.turn++ % artists.length]);
+          pick = songs.find(s => !played.has(s.videoId) && !room.unwanted.has(s.videoId));
+        } catch { entry.pausePicksUntil = Date.now() + 10 * 60_000; } // out of searches: leave it a while
+      }
+      pick ??= room.history.find(s => s.videoId !== room.current?.videoId && !room.unwanted.has(s.videoId));
+      if (pick && wanted()) { room.add(pick.videoId, pick.title, clock(), true); tell(entry); }
+    } finally { entry.picking = false; }
   }
 
   const server = http.createServer(async (req, res) => {
@@ -76,9 +106,29 @@ export function createApp({
     let windowStart = 0, count = 0;
 
     const toAll = m => { for (const s of sockets) if (s.readyState === s.OPEN) s.send(JSON.stringify(m)); };
-    const broadcast = () => toAll({ type: 'state', ...room.snapshot() });
+    const broadcast = () => { tell(entry); keepGoing(entry); };
+
+    async function addPlaylist(id) {
+      notice('Opening that playlist…');
+      const found = await lookupPlaylist(id);
+      if (found.error) return notice(found.error);
+      let added = 0;
+      for (const s of found.songs) {
+        if (room.queue.length >= MAX_QUEUE) break;
+        room.add(s.videoId, s.title, clock());
+        added++;
+      }
+      if (!added) return notice('The queue is full.');
+      broadcast();
+      notice(`Added ${added} ${added === 1 ? 'song' : 'songs'} from "${found.title}".`);
+    }
 
     async function add(url) {
+      const playlistId = parsePlaylistId(url);
+      if (playlistId) return addPlaylist(playlistId);
+      if (/spotify\.com\/(intl-[a-z-]+\/)?(playlist|album)\//i.test(url)) {
+        return notice("Spotify playlists and albums can't be added. Paste a single song, or a YouTube playlist.");
+      }
       const spotifyId = parseSpotifyId(url);
       const videoId = spotifyId ? null : parseVideoId(url);
       if (!spotifyId && !videoId) return notice("That doesn't look like a YouTube link or a Spotify link to a single song.");
@@ -125,14 +175,17 @@ export function createApp({
         }
         case 'restore': if (!room.restore(m, now)) return; break;
         case 'remove': room.remove(m.id); break;
+        case 'clear': room.clear(); break;
+        case 'autoplay': room.setAutoplay(m.on === true); break;
         case 'play': room.play(now); break;
         case 'pause': room.pause(now); break;
         case 'seek': room.seek(m.position, now); break;
         case 'skip':
         case 'ended': if (!room.skip(m.id, now)) return; break;
         case 'unplayable': {
-          const title = room.current?.title;
+          const { title, videoId } = room.current ?? {};
           if (!room.skip(m.id, now)) return;
+          room.unwanted.add(videoId);
           toAll({ type: 'notice', text: `Skipped "${title}": it can't be played here.` });
           break;
         }
